@@ -5,6 +5,83 @@ Docker Compose v2.39.2. Ветка chore/project-scaffold.
 Перед первоначальным scaffold рабочее дерево было чистым; исходный коммит a5dc2f0 сохранён.
 Коммиты, push и Pull Request не выполнялись.
 
+## Реализация и проверка Notification — 01.12.2026
+
+Ветка feature/notification создана от чистой chore/verify-infrastructure:
+в начале задачи feature/notification ещё не существовала. Сторонних незакоммиченных изменений не было.
+Изменения ограничены notification-service, README.md, docs/api.md и этим протоколом.
+common, другие приложения, POM/dependencies, Compose и пустые Dockerfile не менялись.
+Результаты этого раздела дополняют исторические проверки ниже.
+
+### Автоматические проверки
+
+| Команда / проверка | Результат |
+| --- | --- |
+| .\mvnw.cmd --batch-mode --no-transfer-progress -pl notification-service -am test | BUILD SUCCESS; 36 тестов Notification, 0 failures/errors/skipped |
+| .\mvnw.cmd --batch-mode --no-transfer-progress clean verify | BUILD SUCCESS для всего reactor; 36 тестов Notification + 21 существующий тест Gateway = 57 |
+| docker compose config --quiet | Exit code 0 |
+| docker compose up -d --wait | Exit code 0; существующие PostgreSQL/MongoDB/Mailpit healthy |
+| git diff --check | Без ошибок |
+
+Тесты Notification не требуют MongoDB, SMTP или запущенного Customer.
+Покрыты сохранение перед постановкой доставки, отсутствие доставки при ошибке insert,
+отказ очереди без потери принятого уведомления, фильтр владельца/сортировка,
+атомарная отметка read, одинаковый 404 для отсутствующего/чужого уведомления,
+валидация JSON/UUID/type/заголовков/длин, ErrorResponse и ошибка хранилища.
+Customer HTTP client проверен через MockRestServiceServer: email, лишние поля, неверные ответы,
+404/500 и таймаут. Delivery проверен с mock Customer/MailSender для SENT/FAILED и отказа
+финальной записи статуса. Отдельный тест поднимает настоящий Spring @Async proxy и executor:
+доставка выполняется в потоке notification-email-, не в вызывающем потоке.
+Ожидаемые WARN/ERROR в этих тестах моделируют отказы, а не означают падение тестов.
+
+### Реальная интеграционная проверка
+
+**Customer во всех этих сценариях был временной HTTP-заглушкой вне репозитория.**
+Реальный Customer пока не реализован; его production-код не менялся.
+Заглушка слушала 127.0.0.1:57790 и отвечала на /internal/customers/{id}.
+CUSTOMER_SERVICE_URL задавался только окружению проверочного Java-процесса.
+Профили и отключение БД не использовались. MongoDB и Mailpit были настоящими контейнерами.
+
+Маркер данных: notification-check-42f13ca6feff.
+Тестовый customerId: 58d94366-a152-4a0e-b010-5af374bbb61a.
+
+| Сценарий | Фактический результат |
+| --- | --- |
+| POST /internal/notifications | 201 и PENDING, прежде чем заглушка Customer отпустила ответ |
+| Сохранение перед доставкой | mongosh прочитал документ PENDING, пока Customer lookup был заблокирован |
+| Plain-text доставка | Письмо с точными title/text и адресом из заглушки получено в Mailpit; MongoDB хранит SENT |
+| Независимые read/emailStatus | Пока lookup ожидал ответ, PATCH установил read=true; после SENT read осталось true |
+| Только свои уведомления | Два уведомления владельца вернулись newest-first, уведомление другого UUID не попало в список |
+| Отсутствующий/чужой id | Оба PATCH вернули 404 с одинаковой формой ErrorResponse |
+| Повтор PATCH read | 200 и read=true |
+| Customer 503 | POST всё равно вернул 201; документ остался доступен, emailStatus стал FAILED |
+| SMTP недоступен | Во втором проверочном процессе только MAIL_PORT переопределён на неслушающий порт 57828; POST вернул 201, документ остался доступен со статусом FAILED |
+| Итог MongoDB | 5 тестовых уведомлений: 3 SENT, 2 FAILED |
+| Итог Mailpit | 3 письма с маркером проверки; тело/получатель welcome-письма дополнительно проверены через Mailpit API |
+| Завершение | Только созданные проверкой Java PID 6004/7944 и Customer-заглушка остановлены; порты 8090/57790 освобождены |
+| Инфраструктура после проверки | PostgreSQL, MongoDB, Mailpit остались running / healthy; volumes не удалялись |
+
+Тестовые документы и письма с указанным маркером оставлены для просмотра.
+Пример сохранённого уведомления SENT/read=true: 566715c1-66b8-4475-afe9-1085fcf07e32.
+Customer-failure: a34924ee-df13-4603-8ac5-557e9edda9b5.
+SMTP-failure: 9f362299-83a1-4462-92af-ddeb94ecc75d.
+Временная заглушка и журнал проверки расположены только в Windows TEMP, не в приложении/репозитории.
+
+### Ограничения и ручное воспроизведение
+
+Непройденных проверок в этом проходе нет. Отказы Customer/SMTP были намеренными сценариями
+и дали ожидаемый FAILED. Связка с настоящим Customer не проверена: бизнес-endpoint отсутствует.
+Нет JWT/проверки подлинности X-Customer-Id; это локальная разработка.
+PENDING — документированное расширение ТЗ. При аварии процесса либо отказе записи
+финального статуса оно может остаться; retries, scheduler и восстановление не реализованы.
+Повтор POST создаёт новое уведомление. Пагинации пока нет.
+Удалённый CI не запускался, коммитов и push нет.
+
+Простые ручные команды создания, списка и отметки read для Windows/Linux приведены
+в разделе Notification файла docs/api.md. Без реального Customer/внешней заглушки письмо
+получит FAILED, но уведомление сохранится; для SENT нужен Customer с ответом 200 и email.
+Mailpit UI: http://localhost:8025.
+
 ## Проверка локальной инфраструктуры перед Notification — 01.12.2026
 
 Ветка: chore/verify-infrastructure. Перед проверкой git status был чистым.

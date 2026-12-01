@@ -1,0 +1,29 @@
+# LOCAL DEVELOPMENT ONLY: authentication and authorization are not implemented.
+server:
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${SERVER_PORT:8087}
+
+spring:
+  application:
+    name: limit-service
+  datasource:
+    url: ${POSTGRES_JDBC_URL:jdbc:postgresql://localhost:5432/minibank}?currentSchema=limits
+    username: ${POSTGRES_USER:minibank}
+    password: ${POSTGRES_PASSWORD:minibank}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: limits
+  flyway:
+    enabled: true
+    schemas: limits
+    default-schema: limits
+    create-schemas: false
+    locations: classpath:db/migration
+
+services:
+  customer-url: ${CUSTOMER_SERVICE_URL:http://localhost:8082}
+  audit-url: ${AUDIT_SERVICE_URL:http://localhost:8091}

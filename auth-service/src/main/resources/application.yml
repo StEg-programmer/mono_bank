@@ -1,0 +1,30 @@
+# LOCAL DEVELOPMENT ONLY: authentication and authorization are not implemented.
+server:
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${SERVER_PORT:8081}
+
+spring:
+  application:
+    name: auth-service
+  datasource:
+    url: ${POSTGRES_JDBC_URL:jdbc:postgresql://localhost:5432/minibank}?currentSchema=auth
+    username: ${POSTGRES_USER:minibank}
+    password: ${POSTGRES_PASSWORD:minibank}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: auth
+  flyway:
+    enabled: true
+    schemas: auth
+    default-schema: auth
+    create-schemas: false
+    locations: classpath:db/migration
+
+services:
+  customer-url: ${CUSTOMER_SERVICE_URL:http://localhost:8082}
+  notification-url: ${NOTIFICATION_SERVICE_URL:http://localhost:8090}
+  audit-url: ${AUDIT_SERVICE_URL:http://localhost:8091}

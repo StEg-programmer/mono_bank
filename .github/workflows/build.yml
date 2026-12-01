@@ -1,0 +1,21 @@
+name: Build
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build and test (no database required)
+        run: sh ./mvnw --batch-mode --no-transfer-progress clean verify
+      - name: Validate Compose configuration
+        run: docker compose config --quiet

@@ -45,3 +45,9 @@ build/
 .env.*
 !.env.example
 *.log
+
+# Generated HTTP smoke logs
+.smoke-logs/
+# Python tooling
+__pycache__/
+*.pyc

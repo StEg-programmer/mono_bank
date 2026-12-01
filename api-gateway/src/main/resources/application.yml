@@ -52,3 +52,8 @@ spring:
               uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8090}
               predicates:
                 - Path=/api/notifications,/api/notifications/**
+
+app:
+  jwt:
+    # Тот же секрет, что у Auth (app.jwt.secret). Минимум 32 символа.
+    secret: ${JWT_SECRET:dev-only-secret-change-me-minibank-2026-very-long}

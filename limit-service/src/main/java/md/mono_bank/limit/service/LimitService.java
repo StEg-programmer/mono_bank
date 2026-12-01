@@ -1,6 +1,7 @@
 package md.mono_bank.limit.service;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import md.mono_bank.common.Events;
 import md.mono_bank.limit.client.CustomerClient;
@@ -34,9 +35,10 @@ public class LimitService {
         return transactions.operation(currency);
     }
 
-    public OperationLimitResponse updateOperation(String currency, OperationLimitRequest request) {
+    public OperationLimitResponse updateOperation(String currency, OperationLimitRequest request, UUID userId) {
         OperationLimitResponse result = transactions.updateOperation(currency, request);
-        events.audit(null, "OPERATION_LIMIT_UPDATED", null);
+        events.audit(userId, null, "OPERATION_LIMIT_UPDATED", null,
+                Map.of("currency", result.currency(), "singleLimit", result.singleLimit(), "dailyLimit", result.dailyLimit()));
         return result;
     }
 
@@ -44,9 +46,10 @@ public class LimitService {
         return transactions.policy();
     }
 
-    public CreditPolicyResponse updatePolicy(CreditPolicyRequest request) {
+    public CreditPolicyResponse updatePolicy(CreditPolicyRequest request, UUID userId) {
         CreditPolicyResponse result = transactions.updatePolicy(request);
-        events.audit(null, "CREDIT_POLICY_UPDATED", null);
+        events.audit(userId, null, "CREDIT_POLICY_UPDATED", null,
+                Map.of("minAge", result.minAge(), "maxAge", result.maxAge(), "maxAmount", result.maxAmount()));
         return result;
     }
 

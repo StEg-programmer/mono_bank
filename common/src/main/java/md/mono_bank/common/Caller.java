@@ -28,6 +28,23 @@ public final class Caller {
         }
     }
 
+    /** Null means an employee may read an existing resource by its ID. Never use for writes. */
+    public static UUID readCustomer(UUID customerId, String role) {
+        knownRole(role);
+        return "EMPLOYEE".equals(role) ? null : customer(customerId, role);
+    }
+
+    public static UUID listCustomer(UUID customerId, String role, UUID targetCustomerId) {
+        knownRole(role);
+        if ("CUSTOMER".equals(role)) {
+            return customer(customerId, role);
+        }
+        if (targetCustomerId == null) {
+            throw new ApiException(400, "INVALID_REQUEST", "customerId query parameter required");
+        }
+        return targetCustomerId;
+    }
+
     public static void owner(UUID expectedCustomerId, UUID actualCustomerId) {
         if (actualCustomerId == null || !actualCustomerId.equals(expectedCustomerId)) {
             throw ApiException.notFound();

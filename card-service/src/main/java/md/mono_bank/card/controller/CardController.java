@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -31,39 +32,44 @@ public class CardController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public CardResponse issue(@RequestHeader("X-Customer-Id") UUID customerId,
+    public CardResponse issue(@RequestHeader("X-User-Id") UUID userId,
+            @RequestHeader("X-Customer-Id") UUID customerId,
             @RequestHeader("X-Role") String role, @Valid @RequestBody IssueCardRequest request) {
-        return service.issue(Caller.customer(customerId, role), request.accountId());
+        return service.issue(Caller.customer(customerId, role), request.accountId(), userId);
     }
 
     @GetMapping
-    public List<CardResponse> list(@RequestHeader("X-Customer-Id") UUID customerId,
-            @RequestHeader("X-Role") String role) {
-        return service.list(Caller.customer(customerId, role));
+    public List<CardResponse> list(@RequestHeader(value = "X-Customer-Id", required = false) UUID customerId,
+            @RequestHeader("X-Role") String role,
+            @RequestParam(value = "customerId", required = false) UUID targetCustomerId) {
+        return service.list(Caller.listCustomer(customerId, role, targetCustomerId));
     }
 
     @PatchMapping("/{id}/block")
-    public CardResponse block(@PathVariable UUID id, @RequestHeader("X-Customer-Id") UUID customerId,
+    public CardResponse block(@RequestHeader("X-User-Id") UUID userId,
+            @PathVariable UUID id, @RequestHeader("X-Customer-Id") UUID customerId,
             @RequestHeader("X-Role") String role) {
-        return service.block(id, Caller.customer(customerId, role));
+        return service.block(id, Caller.customer(customerId, role), userId);
     }
 
     @PatchMapping("/{id}/unblock")
-    public CardResponse unblock(@PathVariable UUID id, @RequestHeader("X-Role") String role) {
+    public CardResponse unblock(@RequestHeader("X-User-Id") UUID userId,
+            @PathVariable UUID id, @RequestHeader("X-Role") String role) {
         Caller.employee(role);
-        return service.unblock(id);
+        return service.unblock(id, userId);
     }
 
     @PostMapping("/{id}/payments")
-    public PaymentResponse pay(@PathVariable UUID id, @RequestHeader("X-Customer-Id") UUID customerId,
+    public PaymentResponse pay(@RequestHeader("X-User-Id") UUID userId,
+            @PathVariable UUID id, @RequestHeader("X-Customer-Id") UUID customerId,
             @RequestHeader("X-Role") String role, @RequestHeader("Idempotency-Key") UUID operationId,
             @Valid @RequestBody PaymentRequest request) {
-        return service.pay(Caller.customer(customerId, role), id, operationId, request);
+        return service.pay(Caller.customer(customerId, role), id, operationId, request, userId);
     }
 
     @GetMapping("/{id}/payments")
-    public List<PaymentResponse> history(@PathVariable UUID id, @RequestHeader("X-Customer-Id") UUID customerId,
+    public List<PaymentResponse> history(@PathVariable UUID id, @RequestHeader(value = "X-Customer-Id", required = false) UUID customerId,
             @RequestHeader("X-Role") String role) {
-        return service.history(id, Caller.customer(customerId, role));
+        return service.history(id, Caller.readCustomer(customerId, role));
     }
 }

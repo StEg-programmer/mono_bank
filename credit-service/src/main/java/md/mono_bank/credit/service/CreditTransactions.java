@@ -380,6 +380,8 @@ public class CreditTransactions {
 
     private void requireOwnedLoan(UUID loanId, UUID customerId) {
         Loan loan = loans.findById(loanId).orElseThrow(ApiException::notFound);
-        Caller.owner(loan.getCustomerId(), customerId);
+        if (customerId != null) {
+            Caller.owner(loan.getCustomerId(), customerId);
+        }
     }
 }

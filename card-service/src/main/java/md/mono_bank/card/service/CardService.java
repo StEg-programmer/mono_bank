@@ -1,6 +1,7 @@
 package md.mono_bank.card.service;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import md.mono_bank.card.client.AccountClient;
 import md.mono_bank.card.client.CustomerClient;
@@ -44,7 +45,7 @@ public class CardService {
         return transactions.cards(customerId);
     }
 
-    public CardResponse issue(UUID customerId, UUID accountId) {
+    public CardResponse issue(UUID customerId, UUID accountId, UUID userId) {
         AccountInfo account = accounts.get(accountId);
         Caller.owner(account.customerId(), customerId);
         if (!"ACTIVE".equals(account.status())) {
@@ -53,19 +54,19 @@ public class CardService {
         CustomerName customer = customers.getName(customerId);
         CardResponse card = transactions.issue(customerId, accountId,
                 customer.firstName() + " " + customer.lastName());
-        events.audit(customerId, "CARD_ISSUED", card.id());
+        events.audit(userId, customerId, "CARD_ISSUED", card.id(), Map.of("status", card.status().name()));
         return card;
     }
 
-    public CardResponse block(UUID cardId, UUID customerId) {
+    public CardResponse block(UUID cardId, UUID customerId, UUID userId) {
         CardResponse card = transactions.changeStatus(cardId, customerId, CardStatus.BLOCKED);
-        events.audit(customerId, "CARD_BLOCKED", cardId);
+        events.audit(userId, customerId, "CARD_BLOCKED", cardId, Map.of("status", card.status().name()));
         return card;
     }
 
-    public CardResponse unblock(UUID cardId) {
+    public CardResponse unblock(UUID cardId, UUID userId) {
         CardResponse card = transactions.changeStatus(cardId, null, CardStatus.ACTIVE);
-        events.audit(card.customerId(), "CARD_UNBLOCKED", cardId);
+        events.audit(userId, card.customerId(), "CARD_UNBLOCKED", cardId, Map.of("status", card.status().name()));
         return card;
     }
 
@@ -73,10 +74,10 @@ public class CardService {
         return transactions.history(cardId, customerId);
     }
 
-    public PaymentResponse pay(UUID customerId, UUID cardId, UUID operationId, PaymentRequest request) {
+    public PaymentResponse pay(UUID customerId, UUID cardId, UUID operationId, PaymentRequest request, UUID userId) {
         PaymentResponse existing = transactions.payment(operationId).orElse(null);
         if (existing != null) {
-            return finish(original(existing, customerId, cardId, request));
+            return finish(original(existing, customerId, cardId, request), userId);
         }
         CardResponse card = transactions.ownedCard(cardId, customerId);
         AccountInfo account = accounts.get(card.accountId());
@@ -97,7 +98,7 @@ public class CardService {
         } catch (DataIntegrityViolationException exception) {
             prepared = transactions.payment(operationId).orElseThrow(() -> exception);
         }
-        return finish(original(prepared, customerId, cardId, request));
+        return finish(original(prepared, customerId, cardId, request), userId);
     }
 
     private PaymentResponse original(PaymentResponse payment, UUID customerId, UUID cardId, PaymentRequest request) {
@@ -116,7 +117,7 @@ public class CardService {
         return payment;
     }
 
-    private PaymentResponse finish(PaymentResponse payment) {
+    private PaymentResponse finish(PaymentResponse payment, UUID userId) {
         if (payment.status() != PaymentStatus.PROCESSING) {
             return outcome(payment);
         }
@@ -137,8 +138,9 @@ public class CardService {
             throw ApiException.unknown();
         }
         if (completed.changed()) {
-            events.emit(payment.customerId(), "CARD_PAYMENT", "Оплата картой",
-                    "Оплата " + payment.amount() + " " + payment.currency(), "CARD_PAYMENT", payment.id());
+            events.emit(userId, payment.customerId(), "CARD_PAYMENT", "Оплата картой",
+                    "Оплата " + payment.amount() + " " + payment.currency(), "CARD_PAYMENT", payment.id(), Map.of("amount", payment.amount(),
+                            "currency", payment.currency(), "status", completed.value().status().name()));
         }
         return outcome(completed.value());
     }

@@ -25,6 +25,43 @@ Gateway не маршрутизирует `/internal/**`; внутренние �
 Внешние 4xx сохраняются; сетевые ошибки/5xx/некорректный ответ → 503.
 Ошибки Notification/Audit после фиксации основной операции только логируются.
 
+## Уточнения доступа и аудита B (раздел 7.4)
+
+Все публичные операции B, создающие аудит, дополнительно требуют доверенный
+`X-User-Id: UUID`: выпуск/блокировка/разблокировка/оплата карты; создание/изменение продукта,
+подача/отклонение/одобрение заявки, погашение; создание документа; изменение лимитов/политики.
+Отсутствующий или некорректный X-User-Id → 400 до выполнения операции.
+Gateway A должен подставлять реальный userId из токена, а не customerId.
+
+AuditEvent.userId — действующий пользователь; customerId — затронутый клиент, в том числе
+при решении сотрудника по его кредиту/карте. Для глобальных настроек/продукта customerId=null.
+details содержит только явно выбранные поля: amount/currency/status для денег,
+status для карты/заявки, type/status для документа, параметры изменённых лимитов/продукта.
+Пароли, токены, содержимое PDF и снимки документов в аудит не попадают.
+Сбои Notification/Audit по-прежнему не отменяют зафиксированную операцию.
+При восстановлении операции actor — пользователь запроса, завершившего её;
+готовый повтор не создаёт повторное событие завершения.
+
+Чтение EMPLOYEE не требует X-Customer-Id и не использует его как цель:
+
+- GET /api/cards?customerId=UUID
+- GET /api/credits/loans?customerId=UUID
+- GET /api/documents?customerId=UUID
+
+В этих трёх списках customerId для EMPLOYEE обязателен; без него 400.
+Существующий GET /api/credits/applications для EMPLOYEE по-прежнему возвращает все заявки.
+Истории и PDF адресуются самим ресурсом, без target-параметра:
+GET /api/cards/{id}/payments, GET /api/credits/loans/{id}/schedule,
+GET /api/credits/loans/{id}/repayments, GET /api/documents/{id}/pdf.
+Для EMPLOYEE это чтение любого существующего ресурса; отсутствующий → 404.
+
+CUSTOMER во всех этих запросах обязан передать свой X-Customer-Id.
+Query customerId игнорируется для CUSTOMER: списки фильтруются только заголовком,
+ресурс по ID проверяется на владение; чужой → 404 даже с customerId владельца в query.
+Неизвестная роль → 403. Расширение чтения не даёт EMPLOYEE права выпуска карты,
+оплаты, погашения, подачи клиентской заявки или создания документа (403).
+JWT/защита прямых портов остаются задачей A.
+
 ## Notification :8090
 
 | Метод / путь | Тело / результат |
@@ -87,11 +124,11 @@ ACCOUNT_NOT_OWNED, ACCOUNT_CURRENCY_NOT_MDL, CREDIT_LIMIT_REJECTED.
 | Метод / путь | Доступ, тело → ответ |
 | --- | --- |
 | POST /api/cards | CUSTOMER, `{accountId}` → 201 Card |
-| GET /api/cards | CUSTOMER → 200 свои Card[] |
+| GET /api/cards | CUSTOMER свои / EMPLOYEE по ?customerId=UUID → 200 Card[] |
 | PATCH /api/cards/{id}/block | CUSTOMER, без тела → 200 Card |
 | PATCH /api/cards/{id}/unblock | EMPLOYEE, без тела → 200 Card |
 | POST /api/cards/{id}/payments | CUSTOMER, `Idempotency-Key: UUID`, `{amount,merchant}` → 200 Payment |
-| GET /api/cards/{id}/payments | CUSTOMER → 200 свои Payment[], новые первыми |
+| GET /api/cards/{id}/payments | CUSTOMER свои / EMPLOYEE любые по id карты → 200 Payment[], новые первыми |
 
 Card: `{id,customerId,accountId,cardNumber,last4,holderName,status,expiresOn,createdAt}`.
 Виртуальный номер VIRTUAL-000001 (последовательность), срок 3 года, CVV/PAN реального банка нет.
@@ -112,9 +149,9 @@ amount >0, merchant 1..200. Статусы PROCESSING/COMPLETED/REJECTED.
 | GET /api/credits/applications | CUSTOMER свои / EMPLOYEE все → 200 Application[] |
 | POST /api/credits/applications/{id}/reject | EMPLOYEE, `{reason}` → 200 Application |
 | POST /api/credits/applications/{id}/approve | EMPLOYEE, без тела → 200 Loan; повтор возвращает тот же Loan |
-| GET /api/credits/loans | CUSTOMER → 200 свои Loan[] |
-| GET /api/credits/loans/{id}/schedule | CUSTOMER → 200 Schedule[] по номеру |
-| GET /api/credits/loans/{id}/repayments | CUSTOMER → 200 Repayment[], новые первыми |
+| GET /api/credits/loans | CUSTOMER свои / EMPLOYEE по ?customerId=UUID → 200 Loan[] |
+| GET /api/credits/loans/{id}/schedule | CUSTOMER свои / EMPLOYEE любые по id кредита → 200 Schedule[] по номеру |
+| GET /api/credits/loans/{id}/repayments | CUSTOMER свои / EMPLOYEE любые по id кредита → 200 Repayment[], новые первыми |
 | POST /api/credits/loans/{id}/repayments | CUSTOMER, `Idempotency-Key: UUID`, `{sourceAccountId}` → 200 Repayment |
 | GET /internal/credits/loans/{id} | 200 LoanDetails для Document; отсутствие → 404 |
 
@@ -163,8 +200,8 @@ Notification/Audit вызываются после commit только побе�
 | Метод / путь | Вход → ответ |
 | --- | --- |
 | POST /api/documents | CUSTOMER, `{type,sourceId,from,to}` → 201 DocumentSummary |
-| GET /api/documents | CUSTOMER → 200 свои DocumentSummary[], новые первыми |
-| GET /api/documents/{id}/pdf | CUSTOMER → 200 application/pdf, attachment; чужой/отсутствующий → 404 JSON ErrorResponse |
+| GET /api/documents | CUSTOMER свои / EMPLOYEE по ?customerId=UUID → 200 DocumentSummary[], новые первыми |
+| GET /api/documents/{id}/pdf | CUSTOMER свои / EMPLOYEE любые по id → 200 application/pdf, attachment; отсутствующий/чужой для CUSTOMER → 404 JSON ErrorResponse |
 
 type STATEMENT (sourceId счёта, from/to обязательны, 1..31 календарный день включительно) либо
 CREDIT_AGREEMENT (sourceId кредита, from/to отсутствуют).
@@ -183,7 +220,7 @@ Thymeleaf XML → OpenHTMLtoPDF, встроен DejaVu Sans с лицензие�
 | GET Account :8083 /internal/accounts/{id} | customerId,currency MDL/EUR/USD,status ACTIVE/BLOCKED/CLOSED; Document дополнительно accountNumber |
 | GET Account /internal/accounts/{id}/statement?from=&to= | openingBalance,closingBalance,transactions: [{createdAt,type,amount,currency,description?}]. from/to включены, максимум 31 день; границы timezone согласовать с A |
 | POST Account /internal/accounts/operations | запрос ниже; ответ 201/200 с UUID id либо transactionId; если оба, должны совпадать |
-| POST Audit :8091 /internal/audit | `{serviceName,action,userId:null,customerId:UUID|null,resourceId:UUID|null,details:{}}`; любой 2xx, включая 204 |
+| POST Audit :8091 /internal/audit | `{serviceName,action,userId:UUID,customerId:UUID|null,resourceId:UUID|null,details:{}}`; любой 2xx, включая 204 |
 
 Account запрос: `{operationId,type,customerId,accountId,amount}`.
 type CARD_PAYMENT / LOAN_DISBURSEMENT / LOAN_REPAYMENT. amount >0.
@@ -192,7 +229,7 @@ Account выбирает системный счёт и атомарно мен�
 Тот же ключ и параметры → та же транзакция до новых проверок статуса/баланса;
 другие параметры → 409 IDEMPOTENCY_CONFLICT; определённый отказ → деньги не двигались.
 Выбор единого имени id/transactionId требуется согласовать с A: B принимает оба варианта ТЗ,
-но не считает противоречивый ACK успехом. Требуется согласовать enum занятости/верификации и Audit nullable-поля.
+но не считает противоречивый ACK успехом. Требуется согласовать enum занятости/верификации и nullable-поля customerId/resourceId Audit.
 
 Остальные контракты A из ТЗ (здесь не реализованы): Auth → POST /internal/customers
 (userId,firstName,lastName,birthDate,phone,email); Account → GET /internal/currencies/rates?base=&quote=.

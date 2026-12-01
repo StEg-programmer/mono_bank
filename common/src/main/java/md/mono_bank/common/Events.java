@@ -22,8 +22,8 @@ public class Events {
         this.serviceName = serviceName;
     }
 
-    public void audit(UUID customerId, String action, UUID resourceId) {
-        var event = new AuditEvent(serviceName, action, null, customerId, resourceId, Map.of());
+    public void audit(UUID userId, UUID customerId, String action, UUID resourceId, Map<String, Object> details) {
+        var event = new AuditEvent(serviceName, action, userId, customerId, resourceId, details);
         try {
             transport.send(auditUrl, "/internal/audit", event);
         } catch (Exception exception) {
@@ -31,13 +31,14 @@ public class Events {
         }
     }
 
-    public void emit(UUID customerId, String type, String title, String text, String action, UUID resourceId) {
+    public void emit(UUID userId, UUID customerId, String type, String title, String text,
+            String action, UUID resourceId, Map<String, Object> details) {
         try {
             transport.send(notificationUrl, "/internal/notifications",
                     new NotificationCommand(customerId, type, title, text));
         } catch (Exception exception) {
             LOG.warn("Notification {} was not delivered ({})", type, exception.getClass().getSimpleName());
         }
-        audit(customerId, action, resourceId);
+        audit(userId, customerId, action, resourceId, details);
     }
 }

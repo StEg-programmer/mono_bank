@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import md.mono_bank.common.ApiException;
 import md.mono_bank.common.Caller;
@@ -45,7 +46,7 @@ public class DocumentService {
         this.clock = clock;
     }
 
-    public DocumentSummary create(UUID customerId, CreateDocumentRequest request) {
+    public DocumentSummary create(UUID customerId, CreateDocumentRequest request, UUID userId) {
         DocumentData snapshot;
         if (request.type() == DocumentType.STATEMENT) {
             if (request.from() == null || request.to() == null || request.to().isBefore(request.from())
@@ -67,8 +68,8 @@ public class DocumentService {
         }
         BankDocument saved = documents.insert(new BankDocument(UUID.randomUUID(), customerId, request.type(),
                 request.sourceId(), request.from(), request.to(), snapshot, clock.instant()));
-        events.emit(customerId, "DOCUMENT_READY", "Документ готов", "Документ " + saved.id() + " готов",
-                "DOCUMENT_CREATED", saved.id());
+        events.emit(userId, customerId, "DOCUMENT_READY", "Документ готов", "Документ " + saved.id() + " готов",
+                "DOCUMENT_CREATED", saved.id(), Map.of("type", saved.type().name(), "status", "SAVED"));
         return DocumentSummary.from(saved);
     }
 
@@ -77,7 +78,7 @@ public class DocumentService {
     }
 
     public PdfFile download(UUID documentId, UUID customerId) {
-        BankDocument document = documents.findOwned(documentId, customerId).orElseThrow(ApiException::notFound);
+        BankDocument document = documents.findForRead(documentId, customerId).orElseThrow(ApiException::notFound);
         String filename = document.type().name().toLowerCase(Locale.ROOT) + "-" + document.id() + ".pdf";
         return new PdfFile(filename, pdf.render(document));
     }

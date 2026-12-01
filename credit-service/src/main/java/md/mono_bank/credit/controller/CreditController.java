@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -40,24 +41,27 @@ public class CreditController {
 
     @PostMapping("/api/credits/products")
     @ResponseStatus(HttpStatus.CREATED)
-    public ProductResponse createProduct(@RequestHeader("X-Role") String role,
+    public ProductResponse createProduct(@RequestHeader("X-User-Id") UUID userId,
+            @RequestHeader("X-Role") String role,
             @Valid @RequestBody ProductRequest request) {
         Caller.employee(role);
-        return service.saveProduct(null, request);
+        return service.saveProduct(null, request, userId);
     }
 
     @PutMapping("/api/credits/products/{id}")
-    public ProductResponse updateProduct(@PathVariable UUID id, @RequestHeader("X-Role") String role,
+    public ProductResponse updateProduct(@RequestHeader("X-User-Id") UUID userId,
+            @PathVariable UUID id, @RequestHeader("X-Role") String role,
             @Valid @RequestBody ProductRequest request) {
         Caller.employee(role);
-        return service.saveProduct(id, request);
+        return service.saveProduct(id, request, userId);
     }
 
     @PostMapping("/api/credits/applications")
     @ResponseStatus(HttpStatus.CREATED)
-    public ApplicationResponse apply(@RequestHeader("X-Customer-Id") UUID customerId,
+    public ApplicationResponse apply(@RequestHeader("X-User-Id") UUID userId,
+            @RequestHeader("X-Customer-Id") UUID customerId,
             @RequestHeader("X-Role") String role, @Valid @RequestBody ApplyRequest request) {
-        return service.apply(Caller.customer(customerId, role), request);
+        return service.apply(Caller.customer(customerId, role), request, userId);
     }
 
     @GetMapping("/api/credits/applications")
@@ -68,41 +72,45 @@ public class CreditController {
     }
 
     @PostMapping("/api/credits/applications/{id}/approve")
-    public LoanResponse approve(@PathVariable UUID id, @RequestHeader("X-Role") String role) {
+    public LoanResponse approve(@RequestHeader("X-User-Id") UUID userId,
+            @PathVariable UUID id, @RequestHeader("X-Role") String role) {
         Caller.employee(role);
-        return service.approve(id);
+        return service.approve(id, userId);
     }
 
     @PostMapping("/api/credits/applications/{id}/reject")
-    public ApplicationResponse reject(@PathVariable UUID id, @RequestHeader("X-Role") String role,
+    public ApplicationResponse reject(@RequestHeader("X-User-Id") UUID userId,
+            @PathVariable UUID id, @RequestHeader("X-Role") String role,
             @Valid @RequestBody RejectRequest request) {
         Caller.employee(role);
-        return service.reject(id, request.reason());
+        return service.reject(id, request.reason(), userId);
     }
 
     @GetMapping("/api/credits/loans")
-    public List<LoanResponse> loans(@RequestHeader("X-Customer-Id") UUID customerId,
-            @RequestHeader("X-Role") String role) {
-        return service.loans(Caller.customer(customerId, role));
+    public List<LoanResponse> loans(@RequestHeader(value = "X-Customer-Id", required = false) UUID customerId,
+            @RequestHeader("X-Role") String role,
+            @RequestParam(value = "customerId", required = false) UUID targetCustomerId) {
+        return service.loans(Caller.listCustomer(customerId, role, targetCustomerId));
     }
 
     @GetMapping("/api/credits/loans/{id}/schedule")
-    public List<ScheduleResponse> schedule(@PathVariable UUID id, @RequestHeader("X-Customer-Id") UUID customerId,
+    public List<ScheduleResponse> schedule(@PathVariable UUID id, @RequestHeader(value = "X-Customer-Id", required = false) UUID customerId,
             @RequestHeader("X-Role") String role) {
-        return service.schedule(id, Caller.customer(customerId, role));
+        return service.schedule(id, Caller.readCustomer(customerId, role));
     }
 
     @GetMapping("/api/credits/loans/{id}/repayments")
-    public List<RepaymentResponse> repayments(@PathVariable UUID id, @RequestHeader("X-Customer-Id") UUID customerId,
+    public List<RepaymentResponse> repayments(@PathVariable UUID id, @RequestHeader(value = "X-Customer-Id", required = false) UUID customerId,
             @RequestHeader("X-Role") String role) {
-        return service.repayments(id, Caller.customer(customerId, role));
+        return service.repayments(id, Caller.readCustomer(customerId, role));
     }
 
     @PostMapping("/api/credits/loans/{id}/repayments")
-    public RepaymentResponse repay(@PathVariable UUID id, @RequestHeader("X-Customer-Id") UUID customerId,
+    public RepaymentResponse repay(@RequestHeader("X-User-Id") UUID userId,
+            @PathVariable UUID id, @RequestHeader("X-Customer-Id") UUID customerId,
             @RequestHeader("X-Role") String role, @RequestHeader("Idempotency-Key") UUID operationId,
             @Valid @RequestBody RepaymentRequest request) {
-        return service.repay(Caller.customer(customerId, role), id, operationId, request.sourceAccountId());
+        return service.repay(Caller.customer(customerId, role), id, operationId, request.sourceAccountId(), userId);
     }
 
     @GetMapping("/internal/credits/loans/{id}")

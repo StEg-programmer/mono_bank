@@ -28,8 +28,11 @@ public class DocumentRepository {
         return mongo.find(query, BankDocument.class);
     }
 
-    public Optional<BankDocument> findOwned(UUID documentId, UUID customerId) {
-        Query query = Query.query(Criteria.where("_id").is(documentId).and("customerId").is(customerId));
+    public Optional<BankDocument> findForRead(UUID documentId, UUID customerId) {
+        Query query = Query.query(Criteria.where("_id").is(documentId));
+        if (customerId != null) {
+            query.addCriteria(Criteria.where("customerId").is(customerId));
+        }
         return Optional.ofNullable(mongo.findOne(query, BankDocument.class));
     }
 }

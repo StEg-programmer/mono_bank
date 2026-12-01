@@ -1,6 +1,7 @@
 package md.mono_bank.credit.service;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import md.mono_bank.common.ApiException;
 import md.mono_bank.common.Caller;
@@ -50,18 +51,19 @@ public class CreditService {
         return transactions.products();
     }
 
-    public ProductResponse saveProduct(UUID productId, ProductRequest request) {
+    public ProductResponse saveProduct(UUID productId, ProductRequest request, UUID userId) {
         ProductResponse product;
         try {
             product = transactions.saveProduct(productId, request);
         } catch (DataIntegrityViolationException exception) {
             throw ApiException.conflict("PRODUCT_CODE_EXISTS");
         }
-        events.audit(null, "CREDIT_PRODUCT_UPDATED", product.id());
+        events.audit(userId, null, "CREDIT_PRODUCT_UPDATED", product.id(),
+                Map.of("annualRate", product.annualRate(), "active", product.active()));
         return product;
     }
 
-    public ApplicationResponse apply(UUID customerId, ApplyRequest request) {
+    public ApplicationResponse apply(UUID customerId, ApplyRequest request, UUID userId) {
         transactions.ensureCanApply(customerId);
         ProductResponse product = transactions.product(request.productId());
         if (!product.active()) {
@@ -83,7 +85,8 @@ public class CreditService {
             refusal = exception;
         }
         ApplicationResponse application = transactions.createApplication(customerId, product, request, refusal);
-        events.audit(customerId, "CREDIT_APPLICATION_CREATED", application.id());
+        events.audit(userId, customerId, "CREDIT_APPLICATION_CREATED", application.id(),
+                Map.of("amount", application.amount(), "currency", "MDL", "status", application.status().name()));
         return application;
     }
 
@@ -91,14 +94,15 @@ public class CreditService {
         return transactions.applications(customerId);
     }
 
-    public ApplicationResponse reject(UUID applicationId, String reason) {
+    public ApplicationResponse reject(UUID applicationId, String reason, UUID userId) {
         ApplicationResponse snapshot = transactions.application(applicationId);
         ApplicationResponse application = transactions.rejectApplication(snapshot, reason);
-        events.audit(snapshot.customerId(), "CREDIT_APPLICATION_REJECTED", applicationId);
+        events.audit(userId, snapshot.customerId(), "CREDIT_APPLICATION_REJECTED", applicationId,
+                Map.of("status", application.status().name()));
         return application;
     }
 
-    public LoanResponse approve(UUID applicationId) {
+    public LoanResponse approve(UUID applicationId, UUID userId) {
         ApplicationResponse snapshot = transactions.application(applicationId);
         ApiException admissionFailure = null;
         if (snapshot.status() == ApplicationStatus.UNDER_REVIEW) {
@@ -144,8 +148,9 @@ public class CreditService {
             throw ApiException.unknown();
         }
         if (completed.changed()) {
-            events.emit(application.customerId(), "LOAN_APPROVED", "Кредит одобрен",
-                    "Кредит " + application.amount() + " MDL выдан", "LOAN_APPROVED", completed.value().id());
+            events.emit(userId, application.customerId(), "LOAN_APPROVED", "Кредит одобрен",
+                    "Кредит " + application.amount() + " MDL выдан", "LOAN_APPROVED", completed.value().id(),
+                    Map.of("amount", application.amount(), "currency", "MDL", "status", completed.value().status().name()));
         }
         return completed.value();
     }
@@ -162,10 +167,10 @@ public class CreditService {
         return transactions.repayments(loanId, customerId);
     }
 
-    public RepaymentResponse repay(UUID customerId, UUID loanId, UUID operationId, UUID sourceAccountId) {
+    public RepaymentResponse repay(UUID customerId, UUID loanId, UUID operationId, UUID sourceAccountId, UUID userId) {
         RepaymentResponse existing = transactions.repayment(operationId).orElse(null);
         if (existing != null) {
-            return finish(original(existing, customerId, loanId, sourceAccountId));
+            return finish(original(existing, customerId, loanId, sourceAccountId), userId);
         }
         RepaymentResponse prepared;
         try {
@@ -174,7 +179,7 @@ public class CreditService {
             // A key collision from another customer is examined only after the failed transaction rolled back.
             prepared = transactions.repayment(operationId).orElseThrow(() -> exception);
         }
-        return finish(original(prepared, customerId, loanId, sourceAccountId));
+        return finish(original(prepared, customerId, loanId, sourceAccountId), userId);
     }
 
     public LoanDetailsResponse details(UUID loanId) {
@@ -208,7 +213,7 @@ public class CreditService {
         return repayment;
     }
 
-    private RepaymentResponse finish(RepaymentResponse repayment) {
+    private RepaymentResponse finish(RepaymentResponse repayment, UUID userId) {
         if (repayment.status() != RepaymentStatus.PROCESSING) {
             return outcome(repayment);
         }
@@ -229,8 +234,9 @@ public class CreditService {
             throw ApiException.unknown();
         }
         if (completed.changed()) {
-            events.emit(repayment.customerId(), "LOAN_REPAID", "Платёж по кредиту",
-                    "Оплачен платёж " + repayment.amount() + " MDL", "LOAN_REPAID", repayment.loanId());
+            events.emit(userId, repayment.customerId(), "LOAN_REPAID", "Платёж по кредиту",
+                    "Оплачен платёж " + repayment.amount() + " MDL", "LOAN_REPAID", repayment.loanId(),
+                    Map.of("amount", repayment.amount(), "currency", "MDL", "status", completed.value().status().name()));
         }
         return outcome(completed.value());
     }

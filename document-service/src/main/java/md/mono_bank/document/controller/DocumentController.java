@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -33,21 +34,23 @@ public class DocumentController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public DocumentSummary create(@RequestHeader("X-Customer-Id") UUID customerId,
+    public DocumentSummary create(@RequestHeader("X-User-Id") UUID userId,
+            @RequestHeader("X-Customer-Id") UUID customerId,
             @RequestHeader("X-Role") String role, @Valid @RequestBody CreateDocumentRequest request) {
-        return service.create(Caller.customer(customerId, role), request);
+        return service.create(Caller.customer(customerId, role), request, userId);
     }
 
     @GetMapping
-    public List<DocumentSummary> list(@RequestHeader("X-Customer-Id") UUID customerId,
-            @RequestHeader("X-Role") String role) {
-        return service.list(Caller.customer(customerId, role));
+    public List<DocumentSummary> list(@RequestHeader(value = "X-Customer-Id", required = false) UUID customerId,
+            @RequestHeader("X-Role") String role,
+            @RequestParam(value = "customerId", required = false) UUID targetCustomerId) {
+        return service.list(Caller.listCustomer(customerId, role, targetCustomerId));
     }
 
     @GetMapping(value = "/{id}/pdf", produces = MediaType.APPLICATION_PDF_VALUE)
     public ResponseEntity<byte[]> download(@PathVariable UUID id,
-            @RequestHeader("X-Customer-Id") UUID customerId, @RequestHeader("X-Role") String role) {
-        PdfFile file = service.download(id, Caller.customer(customerId, role));
+            @RequestHeader(value = "X-Customer-Id", required = false) UUID customerId, @RequestHeader("X-Role") String role) {
+        PdfFile file = service.download(id, Caller.readCustomer(customerId, role));
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         ContentDisposition.attachment().filename(file.filename()).build().toString())

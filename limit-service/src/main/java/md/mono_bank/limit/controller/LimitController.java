@@ -40,10 +40,11 @@ public class LimitController {
     }
 
     @PutMapping("/api/limits/operations/{currency}")
-    public OperationLimitResponse updateOperation(@RequestHeader("X-Role") String role,
+    public OperationLimitResponse updateOperation(@RequestHeader("X-User-Id") UUID userId,
+            @RequestHeader("X-Role") String role,
             @PathVariable String currency, @Valid @RequestBody OperationLimitRequest request) {
         Caller.employee(role);
-        return service.updateOperation(currency, request);
+        return service.updateOperation(currency, request, userId);
     }
 
     @GetMapping("/api/limits/credit-policy")
@@ -53,10 +54,11 @@ public class LimitController {
     }
 
     @PutMapping("/api/limits/credit-policy")
-    public CreditPolicyResponse updatePolicy(@RequestHeader("X-Role") String role,
+    public CreditPolicyResponse updatePolicy(@RequestHeader("X-User-Id") UUID userId,
+            @RequestHeader("X-Role") String role,
             @Valid @RequestBody CreditPolicyRequest request) {
         Caller.employee(role);
-        return service.updatePolicy(request);
+        return service.updatePolicy(request, userId);
     }
 
     @PostMapping("/internal/limits/credit-check")

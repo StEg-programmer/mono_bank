@@ -31,6 +31,7 @@ class CardServiceTest {
     private final ValidationClient validation = mock(ValidationClient.class);
     private final Events events = mock(Events.class);
     private final CardService service = new CardService(transactions, accounts, customers, validation, events);
+    private final UUID userId = UUID.randomUUID();
     private final UUID owner = UUID.randomUUID();
     private final UUID card = UUID.randomUUID();
     private final UUID key = UUID.randomUUID();
@@ -40,7 +41,7 @@ class CardServiceTest {
     void completedRetryDoesNotCheckMutableCardOrCallAccount() {
         PaymentResponse saved = payment(PaymentStatus.COMPLETED);
         when(transactions.payment(key)).thenReturn(Optional.of(saved));
-        assertThat(service.pay(owner, card, key, new PaymentRequest(new BigDecimal("200"), "Shop")))
+        assertThat(service.pay(owner, card, key, new PaymentRequest(new BigDecimal("200"), "Shop"), userId))
                 .isEqualTo(saved);
         verifyNoInteractions(accounts, customers, validation, events);
         verify(transactions, never()).ownedCard(any(), any());
@@ -49,11 +50,11 @@ class CardServiceTest {
     @Test
     void conflictAndForeignRetryCannotAccessAnotherOperation() {
         when(transactions.payment(key)).thenReturn(Optional.of(payment(PaymentStatus.COMPLETED)));
-        assertThatThrownBy(() -> service.pay(owner, card, key, new PaymentRequest(BigDecimal.ONE, "Shop")))
+        assertThatThrownBy(() -> service.pay(owner, card, key, new PaymentRequest(BigDecimal.ONE, "Shop"), userId))
                 .isInstanceOf(ApiException.class).extracting(exception -> ((ApiException) exception).code())
                 .isEqualTo("IDEMPOTENCY_CONFLICT");
         assertThatThrownBy(() -> service.pay(UUID.randomUUID(), card, key,
-                new PaymentRequest(new BigDecimal("200"), "Shop")))
+                new PaymentRequest(new BigDecimal("200"), "Shop"), userId))
                 .isInstanceOf(ApiException.class).extracting(exception -> ((ApiException) exception).status())
                 .isEqualTo(404);
         verifyNoInteractions(accounts, events);
@@ -66,7 +67,7 @@ class CardServiceTest {
         when(accounts.execute(new AccountOperationRequest(key, "CARD_PAYMENT", owner, account, saved.amount())))
                 .thenThrow(ApiException.unknown());
         assertThatThrownBy(() -> service.pay(owner, card, key,
-                new PaymentRequest(new BigDecimal("200"), "Shop")))
+                new PaymentRequest(new BigDecimal("200"), "Shop"), userId))
                 .isInstanceOf(ApiException.class).extracting(exception -> ((ApiException) exception).code())
                 .isEqualTo("OPERATION_RESULT_UNKNOWN");
         verify(transactions, never()).rejectPayment(any(), any());

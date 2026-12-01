@@ -73,8 +73,11 @@ public class CardTransactions {
 
     @Transactional(readOnly = true)
     public List<PaymentResponse> history(UUID cardId, UUID customerId) {
-        ownedCard(cardId, customerId);
-        return payments.findByCardIdAndCustomerIdOrderByCreatedAtDesc(cardId, customerId).stream()
+        Card card = cards.findById(cardId).orElseThrow(ApiException::notFound);
+        if (customerId != null) {
+            Caller.owner(card.getCustomerId(), customerId);
+        }
+        return payments.findByCardIdAndCustomerIdOrderByCreatedAtDesc(cardId, card.getCustomerId()).stream()
                 .map(PaymentResponse::from).toList();
     }
 

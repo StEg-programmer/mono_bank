@@ -1,108 +1,97 @@
-# Проверка scaffold — 01.12.2026
+# Проверка dev-b — 02.12.2026
 
-Среда: Windows, Oracle JDK 21, Apache Maven 3.9.12 через Maven Wrapper 3.3.4,
-Docker Compose v2.39.2. Ветка chore/project-scaffold.
-Перед первоначальным scaffold рабочее дерево было чистым; исходный коммит a5dc2f0 сохранён.
-Коммиты, push и Pull Request не выполнялись.
+Windows, JDK 21, Maven Wrapper 3.9.12, существующие PostgreSQL 16 / MongoDB 7 / Mailpit.
+Начальная локальная main: 518ca49, совпадала с сохранённой origin/main; git fetch/pull не выполнялись,
+свежесть удалённой ветки не подтверждена. Работа ведётся на dev-b. Сервисы A не изменены.
 
-## Ранее выполненные проверки первоначального scaffold
+## Успешно
 
-| Проверка | Результат |
+| Проверка | Фактический результат |
 | --- | --- |
-| .\\mvnw.cmd --batch-mode --no-transfer-progress clean verify | BUILD SUCCESS: root POM, common и все 12 приложений |
-| GatewayRoutingTest | 21 тест, 0 failures, 0 errors, 0 skipped |
-| docker compose config --quiet | Exit code 0; YAML и интерполяция корректны |
-| Предыдущая HTTP-проверка JAR | Все 12 приложений стартовали и ответили; хранилища были отключены |
-| bash -n ./mvnw через Git Bash | Синтаксис Unix Wrapper корректен; это не запуск в Linux |
-| git diff --check | Без ошибок |
-| Проверка XML root POM и структуры | Координаты md.mono_bank:mono_bank, packaging pom, Java 21; 13 дочерних модулей, 12 entry points и runnable JAR |
+| Maven verify всего reactor | BUILD SUCCESS, 76 тестов прошли, 3 DB-теста намеренно пропущены без opt-in |
+| Отдельные DB-проверки Card/Credit/Limit | 3/3 прошли на существующей PostgreSQL; без HTTP-заглушек A |
+| Flyway и Hibernate validate | Модели трёх сервисов соответствуют реальной схеме; Credit V2 применена, V1 не переписана |
+| Денежная безопасность | Сохранённый recovery key читается после commit; HTTP-оркестрация вне транзакций; конкурентные завершения создают один кредит и одно погашение; другой ключ не резервирует занятую строку; sourceAccountId сохранён |
+| Ограничения | Открытая заявка и активный кредит запрещают новую заявку; чужой график → 404; суммы тела графика точны |
+| Compose config --quiet | Exit 0; только PostgreSQL/MongoDB/Mailpit |
+| Инфраструктура | Все три контейнера healthy; семь схем auth/customer/account/currency/card/credit/limits; Mongo ping ok:1 |
+| MongoDB Notification | POST 201 PENDING; затем FAILED при недоступном Customer; запись прочитана после перезапуска, read обновлён через API |
+| MongoDB Document | После рефакторинга прочитаны ранее сохранённые снимки обоих типов; PDF 200 (14550/15010 байт); чужой PDF → 404 |
+| PDF unit tests | Выписка и договор с тестовыми данными: извлечение кириллицы, рендер PNG и визуальный просмотр обеих страниц; DejaVu Sans встроен |
+| HTTP | Нормальная конфигурация Document/Notification: ping UP, /v3/api-docs 200 |
+| Mailpit | UI 200; непосредственная SMTP-отправка и появление письма через API подтверждены |
+| Docker | Образы всех шести сервисов B собираются; сервисы A/Compose не менялись |
 
-Maven-сборка выполнялась вне песочницы для доступа к локальному кэшу .m2 и сети.
-Первый запуск Wrapper внутри песочницы не смог прочитать .m2; повтор с разрешённым доступом прошёл.
-Тест Gateway использовал временный HTTP upstream, не бизнес-сервисы и не базы данных.
-Проверены 15 вариантов публичных маршрутов, включая точные пути, вложенные пути и query-параметры.
-Для шести внутренних/неизвестных путей проверены GET и POST: 404 и отсутствие обращения к upstream.
+DB-проверки используют только свои случайные UUID и удаляют собственные тестовые SQL-строки.
+Они проверяют локальную фиксацию, а UUID транзакции Account задают в тесте: реальный перевод денег
+этими тестами не подтверждён. Никаких новых контейнеров/профилей/скриптов проверки нет.
+В MongoDB оставлено тестовое уведомление a4aac772-fdff-42ee-9a9a-41aea885fd69
+(customerId bb0abc1e-1a4e-4a3a-b6dc-c56d11625701); никаких пользовательских данных/volumes не удаляли.
+Все временные приложения остановлены по собственным PID. Инфраструктура оставлена работающей.
 
-При предыдущей HTTP-проверке использовались настоящие упакованные приложения с отключёнными хранилищами:
+## Сбои проверок и границы результата
 
-| Приложение | Порт | /ping, alias, OpenAPI, Swagger UI | Gateway |
-| --- | --- | --- | --- |
-| api-gateway | 8080 | Успех | Собственный /api/gateway/ping |
-| auth-service | 8081 | Успех | Успех |
-| customer-service | 8082 | Успех | Успех |
-| account-service | 8083 | Успех | Успех |
-| card-service | 8084 | Успех | Успех |
-| currency-service | 8085 | Успех | Успех |
-| credit-service | 8086 | Успех | Успех |
-| limit-service | 8087 | Успех | Успех |
-| validation-service | 8088 | Успех, alias /internal/validation/ping | 404, как требуется |
-| document-service | 8089 | Успех | Успех |
-| notification-service | 8090 | Успех | Успех |
-| audit-service | 8091 | Успех | Успех |
+Одна повторная Maven-сборка во время Docker-сборок остановилась на 5-секундном таймауте
+GatewayRoutingTest (21 тест: 1 timeout). Без изменения Gateway/теста полный повтор после завершения
+Docker-сборок прошёл. Начальный compile после переноса MVC-handler в Validation выявил ненужный
+DAO-import; он удалён, зависимости БД в Validation не добавлялись.
 
-Дополнительно через Gateway проверены 404 для /internal,
-/internal/accounts/operations, /internal/customers/test и /api/validation/ping.
-Эти результаты относятся к первоначальному scaffold. После упрощения полный запуск всех приложений не повторялся.
+Проверка через localhost с коротким HTTP-таймаутом не дождалась ответа; прямой 127.0.0.1 сработал.
+Промежуточное ручное чтение JSON в PowerShell неверно обработало массив; повтор с разбором
+Content подтвердил запись после перезапуска. Исправлений production-кода для этих двух проверок не потребовалось.
 
-## Предыдущая неудачная попытка запуска инфраструктуры
+Customer, Account и Audit бизнес-endpoints A в локальной базе ветки отсутствуют.
+Сквозные реальные оплата/выдача/погашение и создание новых документов с данными A не проверены.
+Notification с нормальным Customer URL сохранил FAILED — ожидаемый отказ lookup.
+Текущая SMTP-проверка была прямой отправкой, не сквозной Notification-доставкой.
 
-При первоначальной проверке docker info и docker compose up -d --wait выполнялись вне песочницы.
-Запуск тогда был невозможен: Docker Desktop Linux engine был недоступен, отсутствовал named pipe:
+До JPA-рефакторинга предварительная проверка B с временными HTTP-заглушками Customer/Account/Audit
+подтвердила сохранение данных и письмо Notification в реальном Mailpit.
+Эти результаты со stub не заменяют проверку исправленной JPA-версии с настоящими A-сервисами.
+Заглушки и большой предварительный harness удалены; в обычной конфигурации fake-ответов нет.
 
-```text
-open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.
-```
+Сохраняются ограничения MVP: нет JWT и защиты прямых внутренних портов; нет автоматического восстановления
+PENDING/PROCESSING после падения, очереди событий или повторной доставки.
+Денежную операцию с неизвестным результатом восстанавливают ручным повтором исходного ключа.
+Успешный Account с последующим сбоем локального commit требует такого же повтора.
+Корректная идемпотентность Account — обязательный внешний контракт.
 
-Это ограничение среды, не успешная проверка контейнеров. Контейнеры проектом не запущены.
-Compose config успешно проверен отдельно без daemon.
+## Команды повторной проверки
 
-## Не выполнено / ограничения
-
-- Обычный запуск приложений с реальными PostgreSQL и MongoDB.
-- Исполнение init.sql, фактическое создание семи схем и проверка Flyway на реальной БД.
-- Проверка сохранности данных volumes после перезапуска и runtime healthcheck контейнеров.
-- SMTP/Mailpit runtime: отправка почты не реализована и не проверялась.
-- Нативный Linux запуск и удалённый GitHub Actions: workflow подготовлен, но не запускался push.
-- Бизнес-сценарии, JWT, проверки ролей, деньги, карты, кредиты и PDF исключены из scaffold.
-
-Предыдущие HTTP-результаты получены с отключёнными хранилищами и
-**не подтверждают доступность PostgreSQL/MongoDB/Flyway или SMTP**.
-Реальная проверка баз данных, init.sql/Flyway и SMTP остаётся невыполненной.
-Gateway и Validation не зависят от БД.
-Аутентификация/авторизация отсутствуют; проект предназначен только для локальной разработки.
-
-## Проверка после упрощения scaffold
-
-- Maven clean verify в основной рабочей директории остановился на clean:
-  api-gateway/target/api-gateway-1.0-SNAPSHOT.jar занят другим процессом.
-  Существующие процессы не останавливались.
-- Текущие исходники скопированы во временную директорию без старых target, локальных логов
-  и других игнорируемых файлов. Там выполнен тот же Maven clean verify: BUILD SUCCESS
-  для root POM, common и всех 12 приложений.
-- GatewayRoutingTest во временной копии: 21 тест, 0 failures, 0 errors, 0 skipped.
-- docker compose config --quiet: exit code 0. Это проверка конфигурации, не запуска контейнеров.
-- Все 12 Dockerfile пустые и являются намеренными заготовками. В common Dockerfile нет.
-  Compose по-прежнему содержит только PostgreSQL, MongoDB и Mailpit, без сборки приложений.
-- Исходники вне запрошенных путей сохранены; размеры и время изменения всех 12 локальных
-  логов не изменились. Правило исключения старых локальных логов сохранено.
-- Реальные подключения к PostgreSQL/MongoDB, выполнение init.sql/Flyway и SMTP
-  не проверялись и остаются открытой задачей. Сборка контейнеров приложений не реализована.
-
-## Повтор проверки с инфраструктурой
-
-После запуска Docker Desktop (Linux engine), из корня:
+Windows, обычная сборка:
 
 ```powershell
+.\mvnw.cmd --batch-mode --no-transfer-progress verify
+docker compose config --quiet
 docker compose up -d --wait
-.\mvnw.cmd --batch-mode --no-transfer-progress clean verify
 ```
 
-В Linux:
+Только три небольшие проверки существующей PostgreSQL (без A):
 
-```sh
-docker compose up -d --wait
-sh ./mvnw --batch-mode --no-transfer-progress clean verify
+```powershell
+.\mvnw.cmd --batch-mode --no-transfer-progress -pl card-service,credit-service,limit-service -am "-Dtest=CardPersistenceSafetyTest,CreditPersistenceSafetyTest,LimitJpaMappingsTest" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dminibank.db.tests=true" test
 ```
 
-Перед clean остановите собственные экземпляры приложений, использующие JAR из target.
-Индивидуальный запуск и ручные HTTP-проверки приведены в README.md.
+Linux: вместо .\mvnw.cmd используйте sh ./mvnw; остальные аргументы те же.
+Созданные тестами PDF: document-service/target/pdf-preview/statement.pdf и agreement.pdf
+(рядом PNG), не коммитятся. Команды запуска приложений и Docker build — в README.
+
+## Короткая ручная проверка
+
+1. Запустить инфраструктуру и нужные B JAR по README; проверить /ping и Swagger.
+2. Когда A готов: создать ACTIVE/VERIFIED клиента с доходом и собственный MDL-счёт с деньгами.
+   Согласовать поля Customer/Account/Audit по api.md.
+3. Выпустить карту, оплатить, повторить тот же ключ после блокировки — тот же результат;
+   другой клиент не видит карту/операцию (404).
+4. Подать/одобрить кредит, повторить одобрение; проверить один Loan и сумму тела графика.
+   Погасить ближайшую строку с sourceAccountId, повторить ключ; изменённый source → 409.
+5. Создать выписку и договор, открыть PDF/кириллицу, скачать после перезапуска;
+   проверить Notification SENT и письмо в Mailpit при работающем Customer.
+
+## Предыдущий scaffold
+
+Ранее на chore/project-scaffold проходили clean verify, 21 Gateway-тест и Compose config.
+HTTP-проверка всех 12 scaffold-приложений выполнялась с отключёнными хранилищами:
+она подтверждала только ping/маршруты/Swagger, не настоящие БД/SMTP.
+Синтаксис Linux Wrapper проверялся Git Bash, полноценного Linux-запуска тогда не было.
+Теперь реальные DB/SMTP-проверки перечислены отдельно выше.

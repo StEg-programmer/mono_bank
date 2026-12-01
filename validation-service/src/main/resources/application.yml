@@ -1,4 +1,4 @@
-# LOCAL DEVELOPMENT ONLY: authentication and authorization are not implemented.
+# LOCAL DEVELOPMENT: identity headers are trusted; JWT verification is not implemented.
 server:
   address: ${SERVER_ADDRESS:127.0.0.1}
   port: ${SERVER_PORT:8088}

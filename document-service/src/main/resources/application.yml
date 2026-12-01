@@ -1,4 +1,4 @@
-# LOCAL DEVELOPMENT ONLY: authentication and authorization are not implemented.
+# LOCAL DEVELOPMENT: identity headers are trusted; JWT verification is not implemented.
 server:
   address: ${SERVER_ADDRESS:127.0.0.1}
   port: ${SERVER_PORT:8089}
@@ -6,10 +6,13 @@ server:
 spring:
   application:
     name: document-service
+  thymeleaf:
+    mode: XML
   data:
     mongodb:
       uri: ${MONGODB_URI:mongodb://localhost:27017/minibank}
       auto-index-creation: false
+      uuid-representation: standard
 
 services:
   customer-url: ${CUSTOMER_SERVICE_URL:http://localhost:8082}

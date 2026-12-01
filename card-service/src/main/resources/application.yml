@@ -1,4 +1,4 @@
-# LOCAL DEVELOPMENT ONLY: authentication and authorization are not implemented.
+# LOCAL DEVELOPMENT: identity headers are trusted; JWT verification is not implemented.
 server:
   address: ${SERVER_ADDRESS:127.0.0.1}
   port: ${SERVER_PORT:8084}
@@ -25,6 +25,7 @@ spring:
     locations: classpath:db/migration
 
 services:
+  customer-url: ${CUSTOMER_SERVICE_URL:http://localhost:8082}
   account-url: ${ACCOUNT_SERVICE_URL:http://localhost:8083}
   validation-url: ${VALIDATION_SERVICE_URL:http://localhost:8088}
   notification-url: ${NOTIFICATION_SERVICE_URL:http://localhost:8090}

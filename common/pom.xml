@@ -10,4 +10,19 @@
         <relativePath>../pom.xml</relativePath>
     </parent>
     <artifactId>common</artifactId>
+
+    <!--
+        Только spring-web, а НЕ spring-boot-starter-web:
+        common подключает и Gateway (он на WebFlux), полный веб-стартер его бы сломал.
+    -->
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+    </dependencies>
 </project>

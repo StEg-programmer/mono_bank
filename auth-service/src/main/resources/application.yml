@@ -28,3 +28,13 @@ services:
   customer-url: ${CUSTOMER_SERVICE_URL:http://localhost:8082}
   notification-url: ${NOTIFICATION_SERVICE_URL:http://localhost:8090}
   audit-url: ${AUDIT_SERVICE_URL:http://localhost:8091}
+
+app:
+  jwt:
+    # Общий секрет с Gateway. Минимум 32 символа. В реальном проекте — только из переменной окружения.
+    secret: ${JWT_SECRET:dev-only-secret-change-me-minibank-2026-very-long}
+    ttl-minutes: 60
+  employee:
+    # Сотрудник банка создаётся автоматически при первом старте Auth
+    email: ${EMPLOYEE_EMAIL:employee@minibank.md}
+    password: ${EMPLOYEE_PASSWORD:employee12345}

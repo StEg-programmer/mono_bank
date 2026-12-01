@@ -1,239 +1,185 @@
-# Проверка scaffold — 01.12.2026
+# Проверка dev-b — 02.12.2026
 
-Среда: Windows, Oracle JDK 21, Apache Maven 3.9.12 через Maven Wrapper 3.3.4,
-Docker Compose v2.39.2. Ветка chore/project-scaffold.
-Перед первоначальным scaffold рабочее дерево было чистым; исходный коммит a5dc2f0 сохранён.
-Коммиты, push и Pull Request не выполнялись.
+## Интеграция A/B — 02.12.2026
 
-## Реализация и проверка Notification — 01.12.2026
+Источник: origin/feature/developer-a, 56418b7 (имя подтверждено пользователем после fetch).
+Обычный merge в dev-b поверх 4d8c6a1; 406a840/4d8c6a1 сохранены, rebase/push/merge в main не выполнялись.
 
-Ветка feature/notification создана от чистой chore/verify-infrastructure:
-в начале задачи feature/notification ещё не существовала. Сторонних незакоммиченных изменений не было.
-Изменения ограничены notification-service, README.md, docs/api.md и этим протоколом.
-common, другие приложения, POM/dependencies, Compose и пустые Dockerfile не менялись.
-Результаты этого раздела дополняют исторические проверки ниже.
+Конфликты: README, common/pom.xml, docs/api.md, docs/validation.md и три файла Notification
+(CustomerClient, Controller, ControllerTest). Сохранены зависимости A/B (включая spring-context,
+Jackson и тесты без MVC starter в Gateway), DTO/роли Notification B и все сервисы A.
+Удалён дублирующий NotificationExceptionHandler из config; рабочий MVC-handler остался в controller.
 
-### Автоматические проверки
+Минимальные исправления:
+- Account повторно проверяет ключ под блокировками ДО изменяемых проверок; откатываемая попытка
+  возвращается в существующее сравнение исходных параметров, без повторного списания и уведомления.
+- Gateway требует UUID sub, expiration, известную роль и customerId для CUSTOMER; поддельные X-* заменяет.
+- Публичные Account open/transfer/exchange передают реального actor в Audit, customerId не подменяют.
+- Клиентские записи Card/Credit/Document сначала проверяют роль: JWT сотрудника без customerId получает 403.
+  CUSTOMER с отсутствующим обязательным identity по-прежнему не получает доступ.
+- JSON Customer, Account id, Audit и Statement подошли B без изменения публичных бизнес-DTO.
 
-| Команда / проверка | Результат |
-| --- | --- |
-| .\mvnw.cmd --batch-mode --no-transfer-progress -pl notification-service -am test | BUILD SUCCESS; 36 тестов Notification, 0 failures/errors/skipped |
-| .\mvnw.cmd --batch-mode --no-transfer-progress clean verify | BUILD SUCCESS для всего reactor; 36 тестов Notification + 21 существующий тест Gateway = 57 |
-| docker compose config --quiet | Exit code 0 |
-| docker compose up -d --wait | Exit code 0; существующие PostgreSQL/MongoDB/Mailpit healthy |
-| git diff --check | Без ошибок |
-
-Тесты Notification не требуют MongoDB, SMTP или запущенного Customer.
-Покрыты сохранение перед постановкой доставки, отсутствие доставки при ошибке insert,
-отказ очереди без потери принятого уведомления, фильтр владельца/сортировка,
-атомарная отметка read, одинаковый 404 для отсутствующего/чужого уведомления,
-валидация JSON/UUID/type/заголовков/длин, ErrorResponse и ошибка хранилища.
-Customer HTTP client проверен через MockRestServiceServer: email, лишние поля, неверные ответы,
-404/500 и таймаут. Delivery проверен с mock Customer/MailSender для SENT/FAILED и отказа
-финальной записи статуса. Отдельный тест поднимает настоящий Spring @Async proxy и executor:
-доставка выполняется в потоке notification-email-, не в вызывающем потоке.
-Ожидаемые WARN/ERROR в этих тестах моделируют отказы, а не означают падение тестов.
-
-### Реальная интеграционная проверка
-
-**Customer во всех этих сценариях был временной HTTP-заглушкой вне репозитория.**
-Реальный Customer пока не реализован; его production-код не менялся.
-Заглушка слушала 127.0.0.1:57790 и отвечала на /internal/customers/{id}.
-CUSTOMER_SERVICE_URL задавался только окружению проверочного Java-процесса.
-Профили и отключение БД не использовались. MongoDB и Mailpit были настоящими контейнерами.
-
-Маркер данных: notification-check-42f13ca6feff.
-Тестовый customerId: 58d94366-a152-4a0e-b010-5af374bbb61a.
-
-| Сценарий | Фактический результат |
-| --- | --- |
-| POST /internal/notifications | 201 и PENDING, прежде чем заглушка Customer отпустила ответ |
-| Сохранение перед доставкой | mongosh прочитал документ PENDING, пока Customer lookup был заблокирован |
-| Plain-text доставка | Письмо с точными title/text и адресом из заглушки получено в Mailpit; MongoDB хранит SENT |
-| Независимые read/emailStatus | Пока lookup ожидал ответ, PATCH установил read=true; после SENT read осталось true |
-| Только свои уведомления | Два уведомления владельца вернулись newest-first, уведомление другого UUID не попало в список |
-| Отсутствующий/чужой id | Оба PATCH вернули 404 с одинаковой формой ErrorResponse |
-| Повтор PATCH read | 200 и read=true |
-| Customer 503 | POST всё равно вернул 201; документ остался доступен, emailStatus стал FAILED |
-| SMTP недоступен | Во втором проверочном процессе только MAIL_PORT переопределён на неслушающий порт 57828; POST вернул 201, документ остался доступен со статусом FAILED |
-| Итог MongoDB | 5 тестовых уведомлений: 3 SENT, 2 FAILED |
-| Итог Mailpit | 3 письма с маркером проверки; тело/получатель welcome-письма дополнительно проверены через Mailpit API |
-| Завершение | Только созданные проверкой Java PID 6004/7944 и Customer-заглушка остановлены; порты 8090/57790 освобождены |
-| Инфраструктура после проверки | PostgreSQL, MongoDB, Mailpit остались running / healthy; volumes не удалялись |
-
-Тестовые документы и письма с указанным маркером оставлены для просмотра.
-Пример сохранённого уведомления SENT/read=true: 566715c1-66b8-4475-afe9-1085fcf07e32.
-Customer-failure: a34924ee-df13-4603-8ac5-557e9edda9b5.
-SMTP-failure: 9f362299-83a1-4462-92af-ddeb94ecc75d.
-Временная заглушка и журнал проверки расположены только в Windows TEMP, не в приложении/репозитории.
-
-### Ограничения и ручное воспроизведение
-
-Непройденных проверок в этом проходе нет. Отказы Customer/SMTP были намеренными сценариями
-и дали ожидаемый FAILED. Связка с настоящим Customer не проверена: бизнес-endpoint отсутствует.
-Нет JWT/проверки подлинности X-Customer-Id; это локальная разработка.
-PENDING — документированное расширение ТЗ. При аварии процесса либо отказе записи
-финального статуса оно может остаться; retries, scheduler и восстановление не реализованы.
-Повтор POST создаёт новое уведомление. Пагинации пока нет.
-Удалённый CI не запускался, коммитов и push нет.
-
-Простые ручные команды создания, списка и отметки read для Windows/Linux приведены
-в разделе Notification файла docs/api.md. Без реального Customer/внешней заглушки письмо
-получит FAILED, но уведомление сохранится; для SENT нужен Customer с ответом 200 и email.
-Mailpit UI: http://localhost:8025.
-
-## Проверка локальной инфраструктуры перед Notification — 01.12.2026
-
-Ветка: chore/verify-infrastructure. Перед проверкой git status был чистым.
-Ни конфигурация, ни код приложений не менялись; изменён только этот протокол.
-Результаты ниже актуальны для этой проверки; более ранние разделы сохраняют историю.
-
-### Выполнено успешно
+Проверки (реальные A/B, PostgreSQL/MongoDB/Mailpit, без production/test stubs):
 
 | Проверка | Фактический результат |
 | --- | --- |
-| docker compose config --quiet | Exit code 0, в том числе после запуска инфраструктуры |
-| docker compose up -d --wait | Exit code 0 после запуска Docker Desktop; PostgreSQL, MongoDB, Mailpit запущены |
-| Состояние контейнеров | mono_bank-postgres-1, mono_bank-mongodb-1, mono_bank-mailpit-1: running / healthy; повторно подтверждено после остановки Notification |
-| PostgreSQL | psql подключился по TCP с паролем из окружения контейнера; current_database() = minibank, current_user = minibank |
-| Схемы PostgreSQL из infrastructure/init.sql | Найдены все 7: auth, customer, account, card, currency, credit, limits |
-| MongoDB | mongosh подключился к mongodb://127.0.0.1:27017/minibank внутри контейнера; ping вернул {"ok":1} |
-| Порты с хоста | TCP 127.0.0.1:5432, :27017, :1025 и :8025 доступны |
-| Mailpit UI | GET http://127.0.0.1:8025/ вернул HTTP 200, HTML содержит Mailpit |
-| Mailpit SMTP | Приветствие 220; EHLO localhost — 250; QUIT — 221; письма не отправлялись |
-| Notification, обычная конфигурация | Запущен существующий JAR командой java -Xmx256m -jar notification-service/target/notification-service-1.0-SNAPSHOT.jar, без профилей и переопределений параметров |
-| MongoDB из Notification | В журнале драйвера подтверждено соединение с localhost:27017, state=CONNECTED, ok=true |
-| Ping Notification | GET http://127.0.0.1:8090/ping и /api/notifications/ping: HTTP 200, {"service":"notification-service","status":"UP"} |
-| Остановка Notification | Остановлены только созданные этой проверкой Java launcher PID 27688 и дочерний Java PID 12856; принадлежность дочернего процесса подтверждена по parent PID и пути JAR; на 8090 после остановки нет слушателя |
+| Один Maven verify всего reactor | BUILD SUCCESS: 140 прошли, 0 failures/errors; 3 opt-in DB-теста пропущены, 2 PDF-теста исключены |
+| Точечный package после найденного 400/403 | 15 затронутых тестов прошли; пересобраны только Card/Credit/Document + common |
+| Регистрация/login через Gateway | 201/200; /auth/me.userId совпадает с JWT даже при поддельных identity-заголовках |
+| Welcome | Notification SENT, письмо найдено в реальном Mailpit по проверочному email |
+| Customer / Account | EMPLOYEE верифицировал клиента, установил income=12000; открыт MDL-счёт, пополнен на 5000 |
+| Card | Оплата 200; повтор вернул тот же payment/transaction, баланс 4800; изменение amount при том же ключе → 409 |
+| Credit | Выдача 10000, повтор approve → тот же Loan/transaction; один кредит |
+| Repayment | Первая строка 1735.38, повтор → тот же repayment/transaction; одна paid-строка, баланс 13064.62 |
+| PostgreSQL journal основного счёта | По одному CARD_PAYMENT, LOAN_DISBURSEMENT, LOAN_REPAYMENT |
+| Конкурентный Account retry | Два одновременных одинаковых запроса на отдельном счёте с балансом 200: 201/200, один transaction ID, баланс 0 |
+| Document | Выписка 14313 байт и договор 14945 байт созданы из реальных A/B данных и скачаны через Gateway; %PDF- и HTTP 200 |
+| Права | Другой клиент получил 404 для карты/графика/погашений/PDF/счёта; query customerId не расширяет его список |
+| EMPLOYEE | Списки B по явному target, истории, график и PDF доступны; после fix клиентские записи без customerId → 403 |
+| Gateway | Без JWT → 401; реальные GET/POST внутренних API через Gateway → 404 |
+| Audit | Сотрудник — actor LOAN_APPROVED, затронутый customer сохранён; клиент — actor CARD_PAYMENT/ACCOUNT_OPENED; amount/currency корректны |
+| Процессы / данные | Все 12 собственных проверочных процессов остановлены; три контейнера healthy, volumes/пользовательские данные сохранены |
 
-В JAR проверено совпадение application.yml с текущим исходником; дополнительных
-конфигурационных файлов приложения нет. Журнал запуска подтвердил default-профиль.
-Вывод приложения сохранён во временном каталоге Windows, существующие локальные логи не менялись.
+Итоговый verify выполнялся с -Dtest=!PdfServiceTest -Dsurefire.failIfNoSpecifiedTests=false:
+повторный unit-рендер PDF не запускался. Новые PDF только создавались/скачивались в требуемом
+сквозном сценарии; независимый повтор визуального рендера и Docker image builds не выполнялись.
+После runtime-исправления 400/403 повторены только затронутые тесты и проверки запрета/чтения.
 
-### Первоначальная ошибка и её устранение
+Промежуточные ручные проверки ошибочно использовали /auth/me.id вместо userId и общий список Mailpit:
+повтор с правильным полем и адресным поиском подтвердил результат без production-правок.
+Реальное несовпадение 400 вместо 403 для EMPLOYEE устранено и проверено повторно.
+При одновременном старте всех JVM были медленный старт и предупреждения Hikari о закрытых idle-соединениях;
+сервисы восстановили подключения, все дальнейшие реальные сценарии завершились успешно.
 
-Сначала запуск Compose не удался: Docker Desktop был остановлен, отсутствовал pipe
-//./pipe/dockerDesktopLinuxEngine. Песочница также ограничивала чтение конфигурации Docker.
-После разрешённого запуска установленного Docker Desktop командой docker desktop start
-и повторного docker compose up -d --wait инфраструктура успешно запустилась.
-Исправлений файлов конфигурации не потребовалось.
+Проверочный customerId: 4768f73e-d196-426f-9a09-45993c18200f,
+основной accountId: c5758a77-a38d-44e3-b714-0bea6877e4ac,
+loanId: a642d26a-1e14-4b56-86ea-fb741270ec69.
+Тестовые записи и письма оставлены; существующие записи не удалялись.
+Токены/пароли не внесены в репозиторий.
 
-При остановке приложения обнаружено, что Java launcher создал отдельный дочерний процесс.
-Доступ к его метаданным потребовал разрешения вне песочницы. После проверки идентичности
-завершён только этот дочерний процесс; другие приложения не останавливались.
+Ограничения: прямые внутренние порты всё ещё доверенные локальные; сценарии восстановления регистрации
+между Auth/Customer, все варианты обмена валют и искусственные сетевые таймауты в этом прогоне не проверялись.
+Фоновые retries/брокеры/новая инфраструктура не добавлялись.
+Ниже — исторические результаты до объединения A/B; их упоминания отсутствующих A API относятся к тем проверкам.
 
-Инфраструктура оставлена работающей. Именованные volumes mono_bank_pg_data и
-mono_bank_mongo_data созданы Compose при этом запуске; volumes не удалялись.
-Схемы проверялись чтением каталога PostgreSQL, вручную SQL или бизнес-таблицы не создавались.
 
-### Что эта проверка не подтверждает
 
-Все запрошенные проверки инфраструктуры и обычного старта Notification выполнены.
-Не проверялись доставка писем из Java, сохранение уведомлений, вызовы Customer и другие
-бизнес-сценарии: эта логика ещё не реализована. SMTP проверен без отправки сообщения.
-Flyway и запуск PostgreSQL-зависимых приложений, а также сохранность данных после
-перезапуска контейнеров в эту проверку не входили.
-Maven-сборка и удалённый CI в этом проходе не запускались: использован уже собранный JAR.
-Коммиты и push не выполнялись.
+## Дополнение: атрибуция аудита и чтение EMPLOYEE — 02.12.2026
 
-## Ранее выполненные проверки первоначального scaffold
+Коррекции поверх 406a840, ветка dev-b. Actor берётся из обязательного X-User-Id публичных
+аудируемых изменений; customerId остаётся затронутым клиентом. Добавлены явные безопасные details.
+EMPLOYEE читает карты/кредиты/документы по целевому customerId и истории/PDF по ID ресурса.
+CUSTOMER не может изменить владельца через query; чужие ресурсы по-прежнему 404.
+Точные контракты и обязательные заголовки обновлены в api.md.
 
-| Проверка | Результат |
+Проверки этого дополнения:
+- Затронутые unit/MVC-тесты: 19 прошли, 0 failures/errors. Проверены actor/customer,
+  безопасные details, подавление ошибок Notification/Audit, employee target, customer ownership
+  и запрет сотруднику выпуска карты, оплаты, погашения и создания документа.
+- Одна итоговая сборка всего reactor: BUILD SUCCESS, 85 тестов прошли, 0 failures/errors.
+  Команда: `.\\mvnw.cmd --batch-mode --no-transfer-progress "-Dtest=!PdfServiceTest" "-Dsurefire.failIfNoSpecifiedTests=false" verify`.
+  Два существующих PDF-теста исключены для соблюдения запрета повторного рендера;
+  три DB-теста пропущены без opt-in, как и раньше.
+- git diff --check: без ошибок. Схемы, миграции, зависимости, Dockerfile и сервисы A не менялись.
+
+Реальный Audit A не запускался: проверена передача AuditEvent через тестовый transport,
+не запись в хранилище A. Доверенные заголовки должен формировать Gateway A; JWT здесь не добавлен.
+Docker-образы, PDF, базы и Mailpit повторно не проверялись. Ниже сохранены результаты предыдущей задачи.
+
+
+
+Windows, JDK 21, Maven Wrapper 3.9.12, существующие PostgreSQL 16 / MongoDB 7 / Mailpit.
+Начальная локальная main: 518ca49, совпадала с сохранённой origin/main; git fetch/pull не выполнялись,
+свежесть удалённой ветки не подтверждена. Работа ведётся на dev-b. Сервисы A не изменены.
+
+## Успешно
+
+| Проверка | Фактический результат |
 | --- | --- |
-| .\\mvnw.cmd --batch-mode --no-transfer-progress clean verify | BUILD SUCCESS: root POM, common и все 12 приложений |
-| GatewayRoutingTest | 21 тест, 0 failures, 0 errors, 0 skipped |
-| docker compose config --quiet | Exit code 0; YAML и интерполяция корректны |
-| Предыдущая HTTP-проверка JAR | Все 12 приложений стартовали и ответили; хранилища были отключены |
-| bash -n ./mvnw через Git Bash | Синтаксис Unix Wrapper корректен; это не запуск в Linux |
-| git diff --check | Без ошибок |
-| Проверка XML root POM и структуры | Координаты md.mono_bank:mono_bank, packaging pom, Java 21; 13 дочерних модулей, 12 entry points и runnable JAR |
+| Maven verify всего reactor | BUILD SUCCESS, 76 тестов прошли, 3 DB-теста намеренно пропущены без opt-in |
+| Отдельные DB-проверки Card/Credit/Limit | 3/3 прошли на существующей PostgreSQL; без HTTP-заглушек A |
+| Flyway и Hibernate validate | Модели трёх сервисов соответствуют реальной схеме; Credit V2 применена, V1 не переписана |
+| Денежная безопасность | Сохранённый recovery key читается после commit; HTTP-оркестрация вне транзакций; конкурентные завершения создают один кредит и одно погашение; другой ключ не резервирует занятую строку; sourceAccountId сохранён |
+| Ограничения | Открытая заявка и активный кредит запрещают новую заявку; чужой график → 404; суммы тела графика точны |
+| Compose config --quiet | Exit 0; только PostgreSQL/MongoDB/Mailpit |
+| Инфраструктура | Все три контейнера healthy; семь схем auth/customer/account/currency/card/credit/limits; Mongo ping ok:1 |
+| MongoDB Notification | POST 201 PENDING; затем FAILED при недоступном Customer; запись прочитана после перезапуска, read обновлён через API |
+| MongoDB Document | После рефакторинга прочитаны ранее сохранённые снимки обоих типов; PDF 200 (14550/15010 байт); чужой PDF → 404 |
+| PDF unit tests | Выписка и договор с тестовыми данными: извлечение кириллицы, рендер PNG и визуальный просмотр обеих страниц; DejaVu Sans встроен |
+| HTTP | Нормальная конфигурация Document/Notification: ping UP, /v3/api-docs 200 |
+| Mailpit | UI 200; непосредственная SMTP-отправка и появление письма через API подтверждены |
+| Docker | Образы всех шести сервисов B собираются; сервисы A/Compose не менялись |
 
-Maven-сборка выполнялась вне песочницы для доступа к локальному кэшу .m2 и сети.
-Первый запуск Wrapper внутри песочницы не смог прочитать .m2; повтор с разрешённым доступом прошёл.
-Тест Gateway использовал временный HTTP upstream, не бизнес-сервисы и не базы данных.
-Проверены 15 вариантов публичных маршрутов, включая точные пути, вложенные пути и query-параметры.
-Для шести внутренних/неизвестных путей проверены GET и POST: 404 и отсутствие обращения к upstream.
+DB-проверки используют только свои случайные UUID и удаляют собственные тестовые SQL-строки.
+Они проверяют локальную фиксацию, а UUID транзакции Account задают в тесте: реальный перевод денег
+этими тестами не подтверждён. Никаких новых контейнеров/профилей/скриптов проверки нет.
+В MongoDB оставлено тестовое уведомление a4aac772-fdff-42ee-9a9a-41aea885fd69
+(customerId bb0abc1e-1a4e-4a3a-b6dc-c56d11625701); никаких пользовательских данных/volumes не удаляли.
+Все временные приложения остановлены по собственным PID. Инфраструктура оставлена работающей.
 
-При предыдущей HTTP-проверке использовались настоящие упакованные приложения с отключёнными хранилищами:
+## Сбои проверок и границы результата
 
-| Приложение | Порт | /ping, alias, OpenAPI, Swagger UI | Gateway |
-| --- | --- | --- | --- |
-| api-gateway | 8080 | Успех | Собственный /api/gateway/ping |
-| auth-service | 8081 | Успех | Успех |
-| customer-service | 8082 | Успех | Успех |
-| account-service | 8083 | Успех | Успех |
-| card-service | 8084 | Успех | Успех |
-| currency-service | 8085 | Успех | Успех |
-| credit-service | 8086 | Успех | Успех |
-| limit-service | 8087 | Успех | Успех |
-| validation-service | 8088 | Успех, alias /internal/validation/ping | 404, как требуется |
-| document-service | 8089 | Успех | Успех |
-| notification-service | 8090 | Успех | Успех |
-| audit-service | 8091 | Успех | Успех |
+Одна повторная Maven-сборка во время Docker-сборок остановилась на 5-секундном таймауте
+GatewayRoutingTest (21 тест: 1 timeout). Без изменения Gateway/теста полный повтор после завершения
+Docker-сборок прошёл. Начальный compile после переноса MVC-handler в Validation выявил ненужный
+DAO-import; он удалён, зависимости БД в Validation не добавлялись.
 
-Дополнительно через Gateway проверены 404 для /internal,
-/internal/accounts/operations, /internal/customers/test и /api/validation/ping.
-Эти результаты относятся к первоначальному scaffold. После упрощения полный запуск всех приложений не повторялся.
+Проверка через localhost с коротким HTTP-таймаутом не дождалась ответа; прямой 127.0.0.1 сработал.
+Промежуточное ручное чтение JSON в PowerShell неверно обработало массив; повтор с разбором
+Content подтвердил запись после перезапуска. Исправлений production-кода для этих двух проверок не потребовалось.
 
-## Предыдущая неудачная попытка запуска инфраструктуры
+Customer, Account и Audit бизнес-endpoints A в локальной базе ветки отсутствуют.
+Сквозные реальные оплата/выдача/погашение и создание новых документов с данными A не проверены.
+Notification с нормальным Customer URL сохранил FAILED — ожидаемый отказ lookup.
+Текущая SMTP-проверка была прямой отправкой, не сквозной Notification-доставкой.
 
-При первоначальной проверке docker info и docker compose up -d --wait выполнялись вне песочницы.
-Запуск тогда был невозможен: Docker Desktop Linux engine был недоступен, отсутствовал named pipe:
+До JPA-рефакторинга предварительная проверка B с временными HTTP-заглушками Customer/Account/Audit
+подтвердила сохранение данных и письмо Notification в реальном Mailpit.
+Эти результаты со stub не заменяют проверку исправленной JPA-версии с настоящими A-сервисами.
+Заглушки и большой предварительный harness удалены; в обычной конфигурации fake-ответов нет.
 
-```text
-open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.
-```
+Сохраняются ограничения MVP: нет JWT и защиты прямых внутренних портов; нет автоматического восстановления
+PENDING/PROCESSING после падения, очереди событий или повторной доставки.
+Денежную операцию с неизвестным результатом восстанавливают ручным повтором исходного ключа.
+Успешный Account с последующим сбоем локального commit требует такого же повтора.
+Корректная идемпотентность Account — обязательный внешний контракт.
 
-Это было ограничение среды, не успешная проверка контейнеров. В рамках той проверки контейнеры не запускались.
-Compose config успешно проверен отдельно без daemon.
+## Команды повторной проверки
 
-## Ограничения первоначальной проверки (история)
-
-- Обычный запуск приложений с реальными PostgreSQL и MongoDB.
-- Исполнение init.sql, фактическое создание семи схем и проверка Flyway на реальной БД.
-- Проверка сохранности данных volumes после перезапуска и runtime healthcheck контейнеров.
-- SMTP/Mailpit runtime: отправка почты не реализована и не проверялась.
-- Нативный Linux запуск и удалённый GitHub Actions: workflow подготовлен, но не запускался push.
-- Бизнес-сценарии, JWT, проверки ролей, деньги, карты, кредиты и PDF исключены из scaffold.
-
-Предыдущие HTTP-результаты получены с отключёнными хранилищами и
-**не подтверждают доступность PostgreSQL/MongoDB/Flyway или SMTP**.
-На том этапе проверка реальных баз данных, init.sql/Flyway и SMTP ещё не была выполнена.
-Gateway и Validation не зависят от БД.
-Аутентификация/авторизация отсутствуют; проект предназначен только для локальной разработки.
-
-## Проверка после упрощения scaffold
-
-- Maven clean verify в основной рабочей директории остановился на clean:
-  api-gateway/target/api-gateway-1.0-SNAPSHOT.jar занят другим процессом.
-  Существующие процессы не останавливались.
-- Текущие исходники скопированы во временную директорию без старых target, локальных логов
-  и других игнорируемых файлов. Там выполнен тот же Maven clean verify: BUILD SUCCESS
-  для root POM, common и всех 12 приложений.
-- GatewayRoutingTest во временной копии: 21 тест, 0 failures, 0 errors, 0 skipped.
-- docker compose config --quiet: exit code 0. Это проверка конфигурации, не запуска контейнеров.
-- Все 12 Dockerfile пустые и являются намеренными заготовками. В common Dockerfile нет.
-  Compose по-прежнему содержит только PostgreSQL, MongoDB и Mailpit, без сборки приложений.
-- Исходники вне запрошенных путей сохранены; размеры и время изменения всех 12 локальных
-  логов не изменились. Правило исключения старых локальных логов сохранено.
-- Реальные подключения к PostgreSQL/MongoDB, выполнение init.sql/Flyway и SMTP
-  не проверялись на том этапе. Сборка контейнеров приложений не реализована.
-
-## Повтор проверки с инфраструктурой
-
-После запуска Docker Desktop (Linux engine), из корня:
+Windows, обычная сборка:
 
 ```powershell
+.\mvnw.cmd --batch-mode --no-transfer-progress verify
+docker compose config --quiet
 docker compose up -d --wait
-.\mvnw.cmd --batch-mode --no-transfer-progress clean verify
 ```
 
-В Linux:
+Только три небольшие проверки существующей PostgreSQL (без A):
 
-```sh
-docker compose up -d --wait
-sh ./mvnw --batch-mode --no-transfer-progress clean verify
+```powershell
+.\mvnw.cmd --batch-mode --no-transfer-progress -pl card-service,credit-service,limit-service -am "-Dtest=CardPersistenceSafetyTest,CreditPersistenceSafetyTest,LimitJpaMappingsTest" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dminibank.db.tests=true" test
 ```
 
-Перед clean остановите собственные экземпляры приложений, использующие JAR из target.
-Индивидуальный запуск и ручные HTTP-проверки приведены в README.md.
+Linux: вместо .\mvnw.cmd используйте sh ./mvnw; остальные аргументы те же.
+Созданные тестами PDF: document-service/target/pdf-preview/statement.pdf и agreement.pdf
+(рядом PNG), не коммитятся. Команды запуска приложений и Docker build — в README.
+
+## Короткая ручная проверка
+
+1. Запустить инфраструктуру и нужные B JAR по README; проверить /ping и Swagger.
+2. Когда A готов: создать ACTIVE/VERIFIED клиента с доходом и собственный MDL-счёт с деньгами.
+   Согласовать поля Customer/Account/Audit по api.md.
+3. Выпустить карту, оплатить, повторить тот же ключ после блокировки — тот же результат;
+   другой клиент не видит карту/операцию (404).
+4. Подать/одобрить кредит, повторить одобрение; проверить один Loan и сумму тела графика.
+   Погасить ближайшую строку с sourceAccountId, повторить ключ; изменённый source → 409.
+5. Создать выписку и договор, открыть PDF/кириллицу, скачать после перезапуска;
+   проверить Notification SENT и письмо в Mailpit при работающем Customer.
+
+## Предыдущий scaffold
+
+Ранее на chore/project-scaffold проходили clean verify, 21 Gateway-тест и Compose config.
+HTTP-проверка всех 12 scaffold-приложений выполнялась с отключёнными хранилищами:
+она подтверждала только ping/маршруты/Swagger, не настоящие БД/SMTP.
+Синтаксис Linux Wrapper проверялся Git Bash, полноценного Linux-запуска тогда не было.
+Теперь реальные DB/SMTP-проверки перечислены отдельно выше.

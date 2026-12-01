@@ -1,6 +1,6 @@
 package md.mono_bank.notification.client;
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import md.mono_bank.notification.dto.CustomerContact;
 import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
 import java.util.UUID;
@@ -25,9 +25,5 @@ public class CustomerClient {
             throw new IllegalStateException("Customer response has an invalid email", e);
         }
         return contact.email();
-    }
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public record CustomerContact(String email) {
     }
 }

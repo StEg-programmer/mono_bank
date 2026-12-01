@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="ru"><head><meta charset="UTF-8"/><title>Выписка</title><style>@page { size: A4; margin: 18mm; @bottom-right { content: counter(page); font-family: "DejaVu Sans"; font-size: 9pt; } }
+body { font-family: "DejaVu Sans"; font-size: 10pt; line-height: 1.4; color: #172637; }
+h1 { font-size: 19pt; font-weight: normal; margin-bottom: 4mm; }
+h2 { font-size: 13pt; font-weight: normal; margin-top: 6mm; }
+.meta { color: #44566a; font-size: 9pt; word-wrap: break-word; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 4mm; }
+thead { display: table-header-group; }
+th,td { border-bottom: 1px solid #ccd4de; padding: 2mm 1.5mm; text-align: left; word-wrap: break-word; font-weight: normal; }
+th { background: #eef2f6; }
+td { font-size: 8.5pt; }
+tr { page-break-inside: avoid; }
+.num { text-align: right; }
+</style></head>
+<body>
+<div class="meta">MiniBank · учебный цифровой банк</div>
+<h1>Выписка по счёту</h1>
+<p th:text="${data.customer.firstName + ' ' + data.customer.lastName}">Клиент</p>
+<div class="meta">Счёт: <span th:text="${data.account.accountNumber}"></span> · <span th:text="${data.account.currency}"></span></div>
+<div class="meta">Период: <span th:text="${document.periodFrom}"></span> — <span th:text="${document.periodTo}"></span></div>
+<p>Остаток на начало: <span th:text="${data.statement.openingBalance}"></span><br/>
+Остаток на конец: <span th:text="${data.statement.closingBalance}"></span></p>
+<table><thead><tr><th style="width:25%">Дата</th><th style="width:22%">Операция</th><th style="width:18%" class="num">Сумма</th><th style="width:35%">Описание</th></tr></thead>
+<tbody><tr th:each="tx : ${data.statement.transactions}"><td th:text="${tx.createdAt}"></td><td th:text="${tx.type}"></td>
+<td class="num"><span th:text="${tx.amount}"></span> <span th:text="${tx.currency}"></span></td><td th:text="${tx.description}"></td></tr></tbody></table>
+<p class="meta">Снимок данных сохранён: <span th:text="${document.createdAt}"></span>.<br/>Учебный документ. Не является банковской выпиской для юридических целей.</p>
+</body></html>

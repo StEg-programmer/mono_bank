@@ -4,7 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import md.mono_bank.notification.config.NotificationExceptionHandler;
+import md.mono_bank.notification.controller.NotificationExceptionHandler;
 import md.mono_bank.notification.entity.*;
 import md.mono_bank.notification.repository.NotificationRepository;
 import md.mono_bank.notification.service.*;
@@ -51,7 +51,7 @@ class NotificationControllerTest {
         var own = new Notification(id, customer, NotificationType.WELCOME,
                 "Title", "Text", false, EmailStatus.SENT, Instant.now());
         when(repository.findByCustomerId(customer)).thenReturn(List.of(own));
-        mvc.perform(get("/api/notifications").header("X-Customer-Id", customer)
+        mvc.perform(get("/api/notifications").header("X-Customer-Id", customer).header("X-Role", "CUSTOMER")
                 .param("customerId", UUID.randomUUID().toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].customerId").value(customer.toString()));
@@ -64,7 +64,7 @@ class NotificationControllerTest {
                 "Title", "Text", true, EmailStatus.SENT, Instant.now());
         when(repository.markRead(id, customer)).thenReturn(Optional.of(own));
         mvc.perform(patch("/api/notifications/{id}/read", id)
-                .header("X-Customer-Id", customer))
+                .header("X-Customer-Id", customer).header("X-Role", "CUSTOMER"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.read").value(true))
                 .andExpect(jsonPath("$.emailStatus").value("SENT"));
     }
@@ -73,7 +73,7 @@ class NotificationControllerTest {
     void missingAndForeignNotificationsShare404Shape() throws Exception {
         when(repository.markRead(id, customer)).thenReturn(Optional.empty());
         mvc.perform(patch("/api/notifications/{id}/read", id)
-                .header("X-Customer-Id", customer))
+                .header("X-Customer-Id", customer).header("X-Role", "CUSTOMER"))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.status").value(404))
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"))
                 .andExpect(jsonPath("$.message").value("Notification not found"))
@@ -111,7 +111,7 @@ class NotificationControllerTest {
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         mvc.perform(get("/api/notifications").header("X-Customer-Id", "invalid"))
                 .andExpect(status().isBadRequest());
-        mvc.perform(patch("/api/notifications/invalid/read").header("X-Customer-Id", customer))
+        mvc.perform(patch("/api/notifications/invalid/read").header("X-Customer-Id", customer).header("X-Role", "CUSTOMER"))
                 .andExpect(status().isBadRequest());
         verifyNoInteractions(repository, delivery);
     }

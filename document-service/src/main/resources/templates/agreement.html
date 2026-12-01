@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="ru"><head><meta charset="UTF-8"/><title>Кредитный договор</title><style>@page { size: A4; margin: 18mm; @bottom-right { content: counter(page); font-family: "DejaVu Sans"; font-size: 9pt; } }
+body { font-family: "DejaVu Sans"; font-size: 10pt; line-height: 1.4; color: #172637; }
+h1 { font-size: 19pt; font-weight: normal; margin-bottom: 4mm; }
+h2 { font-size: 13pt; font-weight: normal; margin-top: 6mm; }
+.meta { color: #44566a; font-size: 9pt; word-wrap: break-word; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 4mm; }
+thead { display: table-header-group; }
+th,td { border-bottom: 1px solid #ccd4de; padding: 2mm 1.5mm; text-align: left; word-wrap: break-word; font-weight: normal; }
+th { background: #eef2f6; }
+td { font-size: 8.5pt; }
+tr { page-break-inside: avoid; }
+.num { text-align: right; }
+</style></head>
+<body>
+<div class="meta">MiniBank · учебный цифровой банк</div>
+<h1>Кредитный договор</h1>
+<p>Заёмщик: <span th:text="${data.customer.firstName + ' ' + data.customer.lastName}"></span></p>
+<p>Продукт: <span th:text="${data.loan.productName}"></span><br/>Сумма кредита: <span th:text="${data.loan.principal}"></span> MDL<br/>
+Ставка: <span th:text="${data.loan.annualRate}"></span>% годовых<br/>Срок: <span th:text="${data.loan.termMonths}"></span> месяцев<br/>
+Ежемесячный платёж: <span th:text="${data.loan.monthlyPayment}"></span> MDL</p>
+<div class="meta">Дата выдачи: <span th:text="${data.loan.startedAt}"></span></div>
+<h2>График платежей</h2>
+<table><thead><tr><th style="width:8%">№</th><th style="width:24%">Дата</th><th class="num">Тело</th><th class="num">Проценты</th><th class="num">Всего, MDL</th></tr></thead>
+<tbody><tr th:each="row : ${data.loan.schedule}"><td th:text="${row.number}"></td><td th:text="${row.dueDate}"></td>
+<td class="num" th:text="${row.principalPart}"></td><td class="num" th:text="${row.interestPart}"></td><td class="num" th:text="${row.total}"></td></tr></tbody></table>
+<p class="meta">Оплачивается ближайшая неоплаченная строка целиком. Частичные платежи, переплата и досрочный пересчёт не предусмотрены.<br/>
+Снимок данных сохранён: <span th:text="${document.createdAt}"></span>.<br/>Учебный документ. Не является юридически действующим кредитным договором.</p>
+</body></html>

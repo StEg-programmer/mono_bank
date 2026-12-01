@@ -1,282 +1,268 @@
-# Внутренние API — начальный реестр v2.1
+# API MiniBank v2.1
 
-Источник: разделы 5, 7, 8 и 9 ТЗ MiniBank v2.1 от 01.12.2026.
-Notification реализован; его точный контракт приведён ниже. Остальные бизнес-endpoints
-пока НЕ РЕАЛИЗОВАНЫ; для них работают только ping и OpenAPI/Swagger.
-Это основа для согласования A/B до реализации клиентов; TODO обозначает детали, не определённые ТЗ.
+Реализована сторона B: Notification, Limit, Validation, Card, Credit, Document.
+Объединена реализация A из origin/feature/developer-a (56418b7). Основные сценарии проверены на реальных A/B.
+Swagger: `http://localhost:<port>/swagger-ui/index.html`, JSON: `/v3/api-docs`.
 
-## Общие соглашения будущих контрактов
+## Общие соглашения
 
-HTTP/JSON, camelCase, UUID, время Instant (ISO-8601 UTC), даты LocalDate.
-Деньги BigDecimal (2 знака), курсы 8 знаков, HALF_EVEN.
-TODO: точное правило JSON-сериализации decimal, обязательность/nullable полей.
+JSON camelCase, UUID, Instant UTC, LocalDate ISO, суммы — JSON numbers/BigDecimal с максимум двумя знаками.
+Денежное округление HALF_EVEN. Годовая ставка в процентах: `14` означает 14%.
+Для календарных расчётов используется Europe/Chisinau.
 
-Внутренние POST передают customerId в теле, внутренние GET из ТЗ — id ресурса в пути.
-Публичные бизнес-запросы должны получать customerId из доверенного X-Customer-Id;
-сейчас доверенная идентификация, JWT и проверка ролей отсутствуют.
-Форма ошибки: {status, code, message, timestamp}; запись ErrorResponse есть в common.
-Общие обработчики и клиенты остальных сервисов ещё не написаны;
-Notification имеет локальный обработчик и Customer HTTP client.
+Клиентские операции B требуют `X-Customer-Id: <UUID>` и `X-Role: CUSTOMER`.
+Действия сотрудника требуют `X-Role: EMPLOYEE`; неизвестная/неподходящая роль → 403.
+Отсутствующий обязательный заголовок → 400; чужой ресурс → 404.
+Публичное чтение кредитных продуктов и операционных лимитов не требует этих заголовков.
+Auth выдаёт JWT; Gateway проверяет подпись/expiration/UUID sub, известную роль и customerId для CUSTOMER.
+Публичный запрос требует Authorization: Bearer <token>, кроме register/login и ping.
+Gateway заменяет X-User-Id/X-Customer-Id/X-Role значениями токена. Прямые порты и внутренние API доверяют локальной сети.
+Gateway не маршрутизирует `/internal/**`; внутренние вызовы идут напрямую.
 
-Будущий проброс 4xx — без искажения; нет ответа/таймаут/5xx → 503 SERVICE_UNAVAILABLE.
-Для денежных вызовов Account → 503 OPERATION_RESULT_UNKNOWN и повтор с сохранённым ключом.
-Таймауты обычного клиента: 1 секунда подключение, 3 секунды ответ.
-Для будущих клиентов отправки событий Notification/Audit в common: 1/2 секунды,
-ошибки только логируются, основной результат не меняется; событие при этом может потеряться.
-Эти клиенты пока не реализованы; Customer client внутри Notification описан ниже.
-Все внутренние вызовы идут напрямую на порт сервиса, мимо Gateway.
+Ошибка B: `{"status":422,"code":"...","message":"...","timestamp":"..."}`.
+400 — неверный ввод, 403 — роль, 404 — отсутствующий/чужой ресурс, 409 — конфликт,
+422 — бизнес-отказ, 503 — недоступность зависимости/хранилища.
+Обычные клиенты: connect 1 с/read 3 с; уведомления и аудит: 1/2 с.
+Внешние 4xx сохраняются; сетевые ошибки/5xx/некорректный ответ → 503.
+Ошибки Notification/Audit после фиксации основной операции только логируются.
 
-## Работающий технический API
+## Уточнения доступа и аудита B (раздел 7.4)
 
-Каждый сервис: GET /ping → {"service":"<имя-модуля>","status":"UP"}.
-Публичные aliases: /api/gateway/ping, /api/auth/ping, /api/customers/ping,
-/api/accounts/ping, /api/cards/ping, /api/currencies/ping, /api/credits/ping,
-/api/limits/ping, /api/documents/ping, /api/notifications/ping, /api/audit/ping.
-Validation: GET http://localhost:8088/internal/validation/ping, без публичного alias.
-Ping не проверяет БД или бизнес-правила. /v3/api-docs и /swagger-ui/index.html — на каждом порту.
+Все публичные операции B, создающие аудит, дополнительно требуют доверенный
+`X-User-Id: UUID`: выпуск/блокировка/разблокировка/оплата карты; создание/изменение продукта,
+подача/отклонение/одобрение заявки, погашение; создание документа; изменение лимитов/политики.
+Отсутствующий или некорректный X-User-Id → 400 до выполнения операции.
+Gateway подставляет реальный userId из sub токена; клиент не должен задавать X-* вручную.
 
-## Реестр межсервисных контрактов (кроме Notification — не реализованы)
+AuditEvent.userId — действующий пользователь; customerId — затронутый клиент, в том числе
+при решении сотрудника по его кредиту/карте. Для глобальных настроек/продукта customerId=null.
+details содержит только явно выбранные поля: amount/currency/status для денег,
+status для карты/заявки, type/status для документа, параметры изменённых лимитов/продукта.
+Пароли, токены, содержимое PDF и снимки документов в аудит не попадают.
+Сбои Notification/Audit по-прежнему не отменяют зафиксированную операцию.
+При восстановлении операции actor — пользователь запроса, завершившего её;
+готовый повтор не создаёт повторное событие завершения.
 
-| Владелец | Вызывающий | Метод / путь | Вход по ТЗ | Результат / открытые вопросы |
-| --- | --- | --- | --- | --- |
-| Customer, A, 8082 | Auth | POST /internal/customers | userId, firstName, lastName, birthDate, phone, email | customerId; TODO полный JSON, статус создания, повтор по userId |
-| Customer, A, 8082 | Validation, Limit, Document, Notification | GET /internal/customers/{id} | id клиента | профиль: статус, верификация, доход, дата рождения, email; TODO занятость, имя/фамилия, точные поля |
-| Account, A, 8083 | Card, Credit, Document | GET /internal/accounts/{id} | id счёта | владелец, валюта, статус; TODO полный DTO, accountNumber/balance при необходимости |
-| Account, A, 8083 | Document | GET /internal/accounts/{id}/statement?from=&to= | id, даты | остаток на начало/конец, операции; TODO границы периода, timezone, структура операций |
-| Account, A, 8083 | Card, Credit | POST /internal/accounts/operations | operationId, type, customerId, accountId, amount | операция: 201 новая, 200 повтор, 409 конфликт, 422 отказ; подробнее ниже |
-| Currency, A, 8085 | Account | GET /internal/currencies/rates?base=&quote= | коды валют | самый свежий курс пары; TODO DTO, ошибка отсутствующего курса |
-| Credit, B, 8086 | Document | GET /internal/credits/loans/{id} | id кредита | данные для договора; TODO владелец, суммы, ставка, срок, график и полный DTO |
-| Limit, B, 8087 | Account | GET /internal/limits/operations?currency=MDL | валюта | singleLimit, dailyLimit; TODO полный DTO и ошибки |
-| Limit, B, 8087 | Credit | POST /internal/limits/credit-check | customerId, amount, termMonths, annualRate | allowed, maxAmount, monthlyPayment, reasons; TODO типы/ошибки |
-| Validation, B, 8088 | Account | POST /internal/validation/transfer | customerId | allowed, reasons; клиент ACTIVE |
-| Validation, B, 8088 | Card | POST /internal/validation/card-payment | customerId, cardStatus, cardExpiresOn, accountStatus, currency, amount | allowed, reasons; клиент/карта/счёт ACTIVE, срок не истёк, amount > 0 |
-| Validation, B, 8088 | Credit | POST /internal/validation/credit | customerId, accountCurrency, accountOwnedByCustomer, limitAllowed, limitReasons | allowed, reasons; клиент ACTIVE/VERIFIED, свой MDL-счёт, Limit разрешил |
-| Notification, B, 8090 | Бизнес-сервисы | POST /internal/notifications | customerId, type, title, text | Реализован: 201, объект уведомления; точный контракт ниже |
-| Audit, A, 8091 | Бизнес-сервисы | POST /internal/audit | по модели: serviceName, action, userId, customerId, resourceId, details | TODO точный DTO, nullable поля, кто задаёт id/timestamp, ответ |
+Чтение EMPLOYEE не требует X-Customer-Id и не использует его как цель:
 
-### Денежный внутренний контракт Account
+- GET /api/cards?customerId=UUID
+- GET /api/credits/loans?customerId=UUID
+- GET /api/documents?customerId=UUID
 
-```json
-{
-  "operationId": "7d1f93dd-6666-4444-8888-000000000001",
-  "type": "CARD_PAYMENT",
-  "customerId": "c2a40000-6666-4444-8888-000000000002",
-  "accountId": "1a740000-6666-4444-8888-000000000003",
-  "amount": 250.00
-}
-```
+В этих трёх списках customerId для EMPLOYEE обязателен; без него 400.
+Существующий GET /api/credits/applications для EMPLOYEE по-прежнему возвращает все заявки.
+Истории и PDF адресуются самим ресурсом, без target-параметра:
+GET /api/cards/{id}/payments, GET /api/credits/loans/{id}/schedule,
+GET /api/credits/loans/{id}/repayments, GET /api/documents/{id}/pdf.
+Для EMPLOYEE это чтение любого существующего ресурса; отсутствующий → 404.
 
-Допустимые type: CARD_PAYMENT, LOAN_DISBURSEMENT, LOAN_REPAYMENT.
-Системный счёт выбирает Account, вызывающий его не передаёт.
-Первое выполнение → 201; тот же ключ и параметры → 200 с той же операцией.
-Другие параметры → 409 IDEMPOTENCY_CONFLICT; 422 означает, что деньги не двигались.
-При неизвестном результате нужен повтор с тем же operationId, сохранённым Card/Credit ДО вызова.
-Повтор ищется первым, до текущих проверок статуса/баланса.
-TODO: формат ответа TransactionResponse: примеры ТЗ используют и id, и transactionId;
-не считать их взаимозаменяемыми без согласования.
+CUSTOMER во всех этих запросах обязан передать свой X-Customer-Id.
+Query customerId игнорируется для CUSTOMER: списки фильтруются только заголовком,
+ресурс по ID проверяется на владение; чужой → 404 даже с customerId владельца в query.
+Неизвестная роль → 403. Расширение чтения не даёт EMPLOYEE права выпуска карты,
+оплаты, погашения, подачи клиентской заявки или создания документа (403).
+JWT проверяется на Gateway. Прямые порты не публикуют; аутентификации внутренних вызовов пока нет.
 
-### Validation и Limit
+## Notification :8090
 
-Validation отвечает HTTP 200 и при обычном бизнес-отказе:
-
-```json
-{"allowed": false, "reasons": ["CUSTOMER_BLOCKED"]}
-```
-
-Недоступность Customer → 503, а не allowed=true. Validation вызывает только Customer,
-не вызывает Account/Card/Credit. Сведения о карте/счёте передаёт инициатор.
-TODO: полный enum причин и правило истечения карты в день expiresOn.
-
-Limit сам получает доход, возраст и занятость из Customer, не вызывает Credit.
-Причины из ТЗ: INCOME_TOO_LOW, CREDIT_LIMIT_EXCEEDED, PAYMENT_TOO_HIGH, AGE_OUT_OF_RANGE, UNEMPLOYED.
-TODO: DTO, единицы annualRate, ошибки неизвестной валюты/клиента.
-Document собирает snapshot из Customer + Account либо Credit.
-Notification получает email у Customer. Циклические вызовы и чтение чужих схем запрещены.
-
-## Notification — реализованный контракт
-
-Notification :8090 хранит документы в MongoDB `minibank.notifications`.
-Поле Java/JSON `id` отображается в MongoDB `_id`; id и customerId — UUID,
-в MongoDB используется стандартное представление UUID (BSON subtype 4).
-createdAt — Instant в JSON, BSON date в MongoDB (точность до миллисекунд).
-
-### POST /internal/notifications
-
-Вызывается напрямую другими сервисами, через Gateway не маршрутизируется.
-Тело JSON:
-
-```json
-{
-  "customerId": "58d94366-a152-4a0e-b010-5af374bbb61a",
-  "type": "WELCOME",
-  "title": "Добро пожаловать",
-  "text": "Ваш профиль создан."
-}
-```
-
-Обязательны все четыре поля. customerId — UUID; type — одно из WELCOME, TRANSFER,
-CARD_PAYMENT, LOAN_APPROVED, LOAN_REPAID, DOCUMENT_READY.
-title — непустая строка до 200 символов без CR/LF; text — непустая строка до 10000 символов.
-Ограничения длин — локальные договорённости реализации, в ТЗ точные длины не заданы.
-Начальные read/emailStatus/createdAt/id задаёт сервис, не вызывающая сторона.
-
-Успешный ответ: **201 Created**, снимок только что сохранённого уведомления:
-
-```json
-{
-  "id": "11111111-2222-4333-8444-555555555555",
-  "customerId": "58d94366-a152-4a0e-b010-5af374bbb61a",
-  "type": "WELCOME",
-  "title": "Добро пожаловать",
-  "text": "Ваш профиль создан.",
-  "read": false,
-  "emailStatus": "PENDING",
-  "createdAt": "2026-12-01T20:30:00Z"
-}
-```
-
-**PENDING — минимальное расширение v2.1**: начальное состояние, пока одна попытка
-доставки ожидает выполнения или выполняется. После сохранения отдельный @Async bean
-получает email у Customer, отправляет plain-text письмо и обновляет статус на SENT/FAILED.
-201 подтверждает сохранение, а не отправку письма. Ответ остаётся снимком PENDING,
-даже если фоновая попытка успела завершиться; текущий статус виден через GET списка.
-
-Ошибки Customer (включая 4xx, 5xx, таймаут, неверный JSON/email) и SMTP не удаляют уведомление
-и не изменяют результат принятого создания. При переполнении очереди статус записывается
-как FAILED, создание всё равно принято. Повтор POST создаёт новое уведомление:
-идемпотентность и повторы отправки не реализованы.
-
-### GET /api/notifications
-
-Обязателен заголовок `X-Customer-Id: <UUID>`.
-**200 OK**: JSON-массив объектов с теми же полями, что в ответе создания; без данных других клиентов.
-Порядок: createdAt по убыванию, при равенстве — id по убыванию. Если уведомлений нет — [].
-Параметр customerId в query не меняет владельца выборки. Пагинации пока нет.
-
-### PATCH /api/notifications/{id}/read
-
-id — UUID в пути, владелец — только из обязательного X-Customer-Id.
-Тело не требуется. **200 OK**: обновлённый объект уведомления с read=true.
-Повторная отметка уже прочитанного уведомления также возвращает 200.
-Отсутствующее и чужое уведомления дают одинаковый **404 NOT_FOUND**.
-Проверка владельца и изменение выполняются одной операцией MongoDB.
-Обновление статуса письма не перезаписывает поле read.
-
-### Ошибки Notification
-
-Все ошибки имеют форму существующего ErrorResponse:
-
-```json
-{
-  "status": 404,
-  "code": "NOT_FOUND",
-  "message": "Notification not found",
-  "timestamp": "2026-12-01T20:30:00Z"
-}
-```
-
-| HTTP | code | Когда |
-| --- | --- | --- |
-| 400 | INVALID_REQUEST | Неверный JSON/UUID/type, нарушение ограничений тела, отсутствующий или неверный X-Customer-Id |
-| 404 | NOT_FOUND | Ресурс отсутствует или принадлежит другому клиенту |
-| 405 | METHOD_NOT_ALLOWED | Метод не поддерживается |
-| 415 | UNSUPPORTED_MEDIA_TYPE | Неверный Content-Type |
-| 503 | SERVICE_UNAVAILABLE | Ошибка доступа к MongoDB до принятия создания или при чтении/отметке |
-| 500 | INTERNAL_ERROR | Неожиданная внутренняя ошибка |
-
-Обработчик MVC находится только в notification-service. Общий ErrorResponse не изменён,
-новых зависимостей MVC/WebFlux в common нет.
-Аутентификация/JWT отсутствуют: X-Customer-Id пока является доверенным только по соглашению
-локальной разработки, клиент технически может подставить чужой UUID.
-
-### Требуемый Customer API и настройки доставки
-
-Notification использует `GET <services.customer-url>/internal/customers/{customerId}`.
-Минимальный успешный ответ Customer — **200 OK**, JSON с одним обязательным для Notification полем:
-
-```json
-{"email": "customer@example.test"}
-```
-
-email должен содержать один корректный непустой почтовый адрес.
-Остальные поля Customer игнорируются. Пустое тело, отсутствие/некорректность email
-и любой HTTP-отказ приводят к FAILED в фоне, а не ошибке принятого POST.
-Бизнес-endpoint Customer пока не реализован; реальная интеграция с ним ещё предстоит.
-
-Конфигурация: CUSTOMER_SERVICE_URL (по умолчанию http://localhost:8082),
-CUSTOMER_CONNECT_TIMEOUT_MS (1000), CUSTOMER_READ_TIMEOUT_MS (3000); таймауты строго положительные.
-SMTP использует существующие MAIL_HOST/MAIL_PORT и конечные timeout 1000/3000/3000 мс.
-MAIL_FROM — отправитель, по умолчанию noreply@minibank.local.
-Два потока доставки, очередь до 100 задач; всё работает внутри процесса, без брокера.
-Нет retries, schedulers или восстановления после сбоя процесса.
-При остановке/падении процесса либо ошибке записи финального статуса PENDING может остаться.
-Даже если письмо доставлено, запись SENT может не выполниться при отказе MongoDB;
-автоматической повторной отправки нет.
-
-
-### Ручная проверка
-
-Поднимите существующую инфраструктуру и запустите Notification:
-
-```powershell
-docker compose up -d --wait
-.\mvnw.cmd --batch-mode --no-transfer-progress -pl notification-service -am package
-java -Xmx256m -jar notification-service/target/notification-service-1.0-SNAPSHOT.jar
-```
-
-Linux: вместо Maven-команды используйте
-`sh ./mvnw --batch-mode --no-transfer-progress -pl notification-service -am package`.
-Приложение запускается в отдельном терминале. Пример PowerShell в другом терминале:
-
-```powershell
-$customerId = '58d94366-a152-4a0e-b010-5af374bbb61a'
-$body = @{ customerId=$customerId; type='WELCOME'; title='Local check'; text='Hello from MiniBank' } | ConvertTo-Json
-$n = Invoke-RestMethod -Method Post -Uri http://localhost:8090/internal/notifications -ContentType application/json -Body $body
-Invoke-RestMethod -Uri http://localhost:8090/api/notifications -Headers @{ 'X-Customer-Id'=$customerId }
-Invoke-RestMethod -Method Patch -Uri "http://localhost:8090/api/notifications/$($n.id)/read" -Headers @{ 'X-Customer-Id'=$customerId }
-```
-
-Linux:
-
-```sh
-curl -i -H 'Content-Type: application/json' -d '{"customerId":"58d94366-a152-4a0e-b010-5af374bbb61a","type":"WELCOME","title":"Local check","text":"Hello from MiniBank"}' http://localhost:8090/internal/notifications
-curl -H 'X-Customer-Id: 58d94366-a152-4a0e-b010-5af374bbb61a' http://localhost:8090/api/notifications
-# Подставьте id из ответа POST:
-curl -X PATCH -H 'X-Customer-Id: 58d94366-a152-4a0e-b010-5af374bbb61a' http://localhost:8090/api/notifications/NOTIFICATION_ID/read
-```
-
-Без реализованного Customer уведомление сохранится, а emailStatus перейдёт в FAILED.
-Для ручного SENT нужен реальный Customer или временная внешняя заглушка, отвечающая
-200 с `{"email":"recipient@example.test"}`; перед запуском приложения задайте
-CUSTOMER_SERVICE_URL её адресом. Никакой заглушки в production-коде нет.
-Письмо проверяйте в http://localhost:8025. Другой X-Customer-Id не должен видеть уведомление
-и должен получить 404 при попытке отметить его прочитанным.
-
-## Публичные маршруты Gateway
-
-| Prefix | Целевой сервис |
+| Метод / путь | Тело / результат |
 | --- | --- |
-| /api/auth/** | Auth :8081 |
-| /api/customers/** | Customer :8082 |
-| /api/accounts/**, /api/transfers/**, /api/transactions/** | Account :8083 |
-| /api/cards/** | Card :8084 |
-| /api/currencies/** | Currency :8085 |
-| /api/credits/** | Credit :8086 |
-| /api/limits/** | Limit :8087 |
-| /api/documents/** | Document :8089 |
-| /api/notifications/** | Notification :8090 |
-| /api/audit/** | Audit :8091 |
+| POST /internal/notifications | `{customerId,type,title,text}` → 201 Notification |
+| GET /api/notifications | 200 Notification[] только вызывающего, новые первыми |
+| PATCH /api/notifications/{id}/read | Без тела → 200 Notification; отсутствующий/чужой → 404 |
 
-Включены точные пути без завершающего /. Маршруты не переписывают путь.
-У Gateway свой /api/gateway/ping. Нет публичного Validation API, catch-all или маршрута /internal.
-Наличие маршрута не означает наличие бизнес-контроллера.
-JWT/роли — отдельная задача: сейчас без токена не ожидается 401.
+Notification: `{id,customerId,type,title,text,read,emailStatus,createdAt}`.
+type: WELCOME, TRANSFER, CARD_PAYMENT, LOAN_APPROVED, LOAN_REPAID, DOCUMENT_READY.
+title — 1..200 символов без CR/LF, text — 1..10000, UUID/type обязательны.
+Начальный `PENDING` — минимальное расширение ТЗ; после одной асинхронной попытки `SENT` либо `FAILED`.
+Запись MongoDB `notifications` сохраняется до вызова отдельного async-bean.
+201 не означает доставку письма; ответ может ещё содержать PENDING.
+Ошибка Customer/SMTP не удаляет запись и не отменяет создание. При падении процесса/ошибке
+записи статуса PENDING может остаться: фонового восстановления и повторов нет.
 
-## До реализации согласовать A/B
+## Limit :8087
 
-1. Полные JSON DTO, nullable поля, тип decimal, статусы/коды ошибок.
-2. Формат TransactionResponse и параметры сравнения повторной операции.
-3. Идемпотентность Customer и повтор после сбоя регистрации между Auth/Customer.
-4. Границы from/to, timezone и ограничение выписки 31 день.
-5. Пагинацию, список операций, DTO кредитного договора.
-6. Безопасные поля details Audit без паролей/токенов и форму ACK Audit (Notification описан выше).
+| Метод / путь | Доступ, вход → ответ |
+| --- | --- |
+| GET /api/limits/operations | 200 OperationLimit[] |
+| GET /internal/limits/operations?currency=MDL | 200 OperationLimit, неизвестная валюта → 404 |
+| PUT /api/limits/operations/{currency} | EMPLOYEE, `{singleLimit,dailyLimit}` → 200 OperationLimit |
+| GET /api/limits/credit-policy | EMPLOYEE → 200 CreditPolicy |
+| PUT /api/limits/credit-policy | EMPLOYEE, CreditPolicy → 200 CreditPolicy |
+| GET /api/limits/calculations?customerId=&limit=20 | EMPLOYEE → 200 Calculation[], новые первыми; limit 1..100 |
+| POST /internal/limits/credit-check | `{customerId,amount,termMonths,annualRate}` → 200 Decision |
+
+OperationLimit: `{currency,singleLimit,dailyLimit}`, positive, singleLimit ≤ dailyLimit.
+CreditPolicy: `{minAge,maxAge,minIncome,incomeMultiplier,maxAmount,maxPaymentShare}`;
+minAge ≤ maxAge, доля в (0,1]. Decision: `{allowed,maxAmount,monthlyPayment,reasons}`.
+Calculation: `{id,customerId,amount,termMonths,annualRate,monthlyIncome,age,employmentStatus,maxAmount,monthlyPayment,allowed,reasons,createdAt}`.
+Доход/дата рождения/занятость берутся у Customer. Максимум = min(доход × multiplier, policy.maxAmount).
+Платёж — аннуитетный. Причины: AGE_OUT_OF_RANGE, INCOME_TOO_LOW, UNEMPLOYED,
+CREDIT_LIMIT_EXCEEDED, PAYMENT_TOO_HIGH. Обычный отказ → 200 allowed=false с сохранением истории.
+Недоступность Customer → 503, расчёт не выдумывается.
+
+Начальные лимиты MDL 10000/20000, EUR и USD 500/1000.
+Политика: 18..65 лет, доход ≥3000, multiplier 10, максимум 200000, доля платежа 0.4.
+Limit хранит настройки, а фактическое применение операционных лимитов к списаниям — ответственность Account.
+
+## Validation :8088
+
+Все три POST возвращают 200 `{allowed,reasons}`, включая бизнес-отказ. Зависимость Customer → 503 при недоступности.
+Базы данных нет. Сведения о счёте/карте передаёт доверенный инициатор.
+
+| Путь | Тело / правила |
+| --- | --- |
+| /internal/validation/transfer | `{customerId}`; Customer ACTIVE |
+| /internal/validation/card-payment | `{customerId,cardStatus,cardExpiresOn,accountStatus,currency,amount}`; ACTIVE клиент/карта/счёт, неистёкшая карта, MDL/EUR/USD, amount >0 |
+| /internal/validation/credit | `{customerId,accountCurrency,accountOwnedByCustomer,limitAllowed,limitReasons}`; ACTIVE/VERIFIED клиент, свой MDL-счёт, Limit allowed |
+
+День expiresOn включён. Причины дополнительно к Limit: CUSTOMER_BLOCKED, CUSTOMER_UNVERIFIED,
+CARD_BLOCKED, CARD_EXPIRED, ACCOUNT_BLOCKED, UNSUPPORTED_CURRENCY, AMOUNT_NOT_POSITIVE,
+ACCOUNT_NOT_OWNED, ACCOUNT_CURRENCY_NOT_MDL, CREDIT_LIMIT_REJECTED.
+
+## Card :8084
+
+| Метод / путь | Доступ, тело → ответ |
+| --- | --- |
+| POST /api/cards | CUSTOMER, `{accountId}` → 201 Card |
+| GET /api/cards | CUSTOMER свои / EMPLOYEE по ?customerId=UUID → 200 Card[] |
+| PATCH /api/cards/{id}/block | CUSTOMER, без тела → 200 Card |
+| PATCH /api/cards/{id}/unblock | EMPLOYEE, без тела → 200 Card |
+| POST /api/cards/{id}/payments | CUSTOMER, `Idempotency-Key: UUID`, `{amount,merchant}` → 200 Payment |
+| GET /api/cards/{id}/payments | CUSTOMER свои / EMPLOYEE любые по id карты → 200 Payment[], новые первыми |
+
+Card: `{id,customerId,accountId,cardNumber,last4,holderName,status,expiresOn,createdAt}`.
+Виртуальный номер VIRTUAL-000001 (последовательность), срок 3 года, CVV/PAN реального банка нет.
+status ACTIVE/BLOCKED. Выпуск проверяет владение и ACTIVE счёт у Account.
+Payment: `{id,operationId,customerId,cardId,accountId,amount,currency,merchant,status,transactionId,errorStatus,rejectReason,errorMessage,createdAt}`.
+amount >0, merchant 1..200. Статусы PROCESSING/COMPLETED/REJECTED.
+Списание делает Account. До вызова сохранены UUID операции и все параметры восстановления.
+Повтор с другим cardId/amount/merchant → 409 IDEMPOTENCY_CONFLICT; чужой ключ → 404.
+
+## Credit :8086
+
+| Метод / путь | Доступ, тело → ответ |
+| --- | --- |
+| GET /api/credits/products | 200 Product[] |
+| POST /api/credits/products | EMPLOYEE, Product без id → 201 Product |
+| PUT /api/credits/products/{id} | EMPLOYEE, Product без id → 200 Product |
+| POST /api/credits/applications | CUSTOMER, `{productId,accountId,amount,termMonths}` → 201 Application |
+| GET /api/credits/applications | CUSTOMER свои / EMPLOYEE все → 200 Application[] |
+| POST /api/credits/applications/{id}/reject | EMPLOYEE, `{reason}` → 200 Application |
+| POST /api/credits/applications/{id}/approve | EMPLOYEE, без тела → 200 Loan; повтор возвращает тот же Loan |
+| GET /api/credits/loans | CUSTOMER свои / EMPLOYEE по ?customerId=UUID → 200 Loan[] |
+| GET /api/credits/loans/{id}/schedule | CUSTOMER свои / EMPLOYEE любые по id кредита → 200 Schedule[] по номеру |
+| GET /api/credits/loans/{id}/repayments | CUSTOMER свои / EMPLOYEE любые по id кредита → 200 Repayment[], новые первыми |
+| POST /api/credits/loans/{id}/repayments | CUSTOMER, `Idempotency-Key: UUID`, `{sourceAccountId}` → 200 Repayment |
+| GET /internal/credits/loans/{id} | 200 LoanDetails для Document; отсутствие → 404 |
+
+Product: `{id,code,name,annualRate,minAmount,maxAmount,minTerm,maxTerm,active}`.
+Начальный CONSUMER: 14%, 1000..100000 MDL, 6..36 месяцев.
+Application: `{id,customerId,productId,accountId,amount,termMonths,annualRate,productName,status,rejectionReason,errorStatus,errorMessage,disbursementOperationId,createdAt}`.
+Статусы UNDER_REVIEW/REJECTED/DISBURSING/APPROVED/DISBURSEMENT_FAILED.
+Допустимый бизнес-отказ при подаче сохраняет REJECTED и возвращает 201; недоступность зависимостей → 503.
+Отказ при одобрении сохраняется; endpoint возвращает 409 APPLICATION_REJECTED.
+Продуктовые условия снимком сохраняются при подаче; при одобрении повторно проверяется допуск.
+Заявка в другом состоянии → 409; определённый отказ Account при выдаче сохраняет DISBURSEMENT_FAILED и исходную ошибку.
+
+Loan: `{id,applicationId,customerId,accountId,principal,annualRate,termMonths,monthlyPayment,remainingDebt,status,disbursementTransactionId,startedAt}`.
+LoanDetails: `{id,customerId,accountId,productName,principal,annualRate,termMonths,monthlyPayment,remainingDebt,status,startedAt,schedule}`.
+Schedule: `{id,loanId,number,dueDate,principalPart,interestPart,total,paid}`.
+remainingDebt — сумма всех неоплаченных total, включая проценты. Loan ACTIVE/REPAID.
+Repayment: `{id,loanId,scheduleId,customerId,operationId,sourceAccountId,amount,status,transactionId,errorStatus,rejectReason,errorMessage,createdAt}`.
+Repayment PROCESSING/COMPLETED/REJECTED. Сумма вычисляется сервером: ближайшая неоплаченная строка целиком,
+без частичного платежа/переплаты/досрочного пересчёта. Другие loanId/sourceAccountId при повторе ключа → 409.
+Отказ Account сохраняется и возвращается; другой ключ можно использовать после определённого отказа.
+
+Аннуитет с месячной ставкой annualRate/1200, HALF_EVEN, последняя строка корректирует тело до точной суммы кредита.
+График проверяется до выдачи: неоплачиваемые нулевые строки → INVALID_LOAN_SCHEDULE.
+Якорь графика/даты выдачи сохраняется при переходе DISBURSING, поэтому повтор после полуночи его не меняет.
+Flyway V2 добавляет якорь без изменения V1; для старых записей использует дату существующего кредита,
+а при её отсутствии — createdAt заявки как историческое приближение.
+
+### Восстановление денежных операций
+
+Card/Credit сначала проверяют существующий ключ, владельца и исходные параметры, затем изменяемые условия.
+Ключ и запрос фиксируются отдельной короткой транзакцией до HTTP; HTTP выполняется без DB-транзакции.
+5xx/таймаут/неполный ACK → 503 OPERATION_RESULT_UNKNOWN; PROCESSING/DISBURSING сохраняются.
+Клиент вручную повторяет исходный запрос с тем же ключом (одобрение — с тем же id заявки).
+Новый ключ после неизвестного результата использовать нельзя. Автоматических повторов нет.
+Промежуточные 409 OPERATION_IN_PROGRESS/ALREADY_PROCESSING/OPERATION_RESULT_UNKNOWN тоже не становятся отказом.
+
+Короткие транзакции с блокировками и условием состояния обеспечивают однократное локальное завершение.
+Credit использует общий advisory lock на customerId для подачи/одобрения/погашения; частичные уникальные индексы
+дополнительно защищают открытую заявку, активный кредит и резерв строки графика. Разные ключи не зарезервируют
+одну строку; пока погашение PROCESSING, следующий платёж по этому кредиту → 409 REPAYMENT_IN_PROGRESS.
+Это требует корректной идемпотентности Account; распределённой транзакции нет.
+Notification/Audit вызываются после commit только победителем завершения; при сбое/падении процесса событие может потеряться.
+
+## Document :8089
+
+| Метод / путь | Вход → ответ |
+| --- | --- |
+| POST /api/documents | CUSTOMER, `{type,sourceId,from,to}` → 201 DocumentSummary |
+| GET /api/documents | CUSTOMER свои / EMPLOYEE по ?customerId=UUID → 200 DocumentSummary[], новые первыми |
+| GET /api/documents/{id}/pdf | CUSTOMER свои / EMPLOYEE любые по id → 200 application/pdf, attachment; отсутствующий/чужой для CUSTOMER → 404 JSON ErrorResponse |
+
+type STATEMENT (sourceId счёта, from/to обязательны, 1..31 календарный день включительно) либо
+CREDIT_AGREEMENT (sourceId кредита, from/to отсутствуют).
+DocumentSummary: `{id,customerId,type,sourceId,periodFrom,periodTo,createdAt}`.
+В MongoDB `documents` хранится снимок данных, PDF строится из него без повторного обращения к A.
+Thymeleaf XML → OpenHTMLtoPDF, встроен DejaVu Sans с лицензией и кириллицей.
+Это учебные документы, юридическая значимость не заявляется.
+
+## Согласованные контракты A после интеграции
+
+Ниже фактические поля A, используемые B. Дополнительные JSON-поля допускаются.
+
+| Метод / путь | Обязательные поля для B |
+| --- | --- |
+| GET Customer :8082 /internal/customers/{id} | Notification: email. Card/Document: firstName,lastName. Validation: status ACTIVE/BLOCKED, verificationStatus VERIFIED/UNVERIFIED. Limit: birthDate,monthlyIncome (≥0),employmentStatus EMPLOYED/SELF_EMPLOYED/UNEMPLOYED/STUDENT/RETIRED |
+| GET Account :8083 /internal/accounts/{id} | customerId,currency MDL/EUR/USD,status ACTIVE/BLOCKED/CLOSED; Document дополнительно accountNumber |
+| GET Account /internal/accounts/{id}/statement?from=&to= | openingBalance,closingBalance,transactions: [{createdAt,type,amount,currency,description?}]. from/to включены, максимум 31 день; границы Europe/Chisinau |
+| POST Account /internal/accounts/operations | запрос ниже; ответ 201 новая / 200 повтор, TransactionResponse с UUID id; B также понимает transactionId из примеров ТЗ |
+| POST Audit :8091 /internal/audit | `{serviceName,action,userId:UUID|null,customerId:UUID|null,resourceId:UUID|null,details:{}}`; любой 2xx, включая 204 |
+
+Account запрос: `{operationId,type,customerId,accountId,amount}`.
+type CARD_PAYMENT / LOAN_DISBURSEMENT / LOAN_REPAYMENT. amount >0.
+Account выбирает системный счёт и атомарно меняет баланс; проверяет владельца, ACTIVE, валюту
+(MDL для кредита), доступные средства/лимиты. B не читает чужую схему и не меняет баланс.
+Тот же ключ и параметры → та же транзакция до новых проверок статуса/баланса;
+другие параметры → 409 IDEMPOTENCY_CONFLICT; определённый отказ → деньги не двигались.
+Account использует id как transactionId. B сохраняет совместимость с обоими именами из ТЗ,
+но не считает противоречивый ACK успехом. Enum занятости и VERIFIED/UNVERIFIED совпадают.
+Публичные события имеют actor; технические внутренние события Account могут иметь userId=null.
+После ожидания блокировок Account повторно ищет operationId до проверок статуса/баланса/лимитов,
+затем возвращает исходную операцию через сравнение параметров вне откатываемой попытки.
+
+Другие внутренние контракты A: Auth → POST /internal/customers
+(userId,firstName,lastName,birthDate,phone,email); Account → GET /internal/currencies/rates?base=&quote=.
+DTO реализованы в A. Полный сценарий восстановления регистрации при сбое между Customer и Auth не проверялся.
+
+## Публичный API A для сквозного запуска
+
+| Метод / путь | Доступ / вход → ответ |
+| --- | --- |
+| POST /api/auth/register | Без токена, {email,password,firstName,lastName,birthDate,phone} → 201 {token,tokenType,expiresInSeconds,userId,customerId,role} |
+| POST /api/auth/login | Без токена, {email,password} → 200 тот же AuthResponse |
+| GET /api/auth/me | JWT → {userId,email,role,customerId}; поле называется userId, не id |
+| GET /api/customers/me | CUSTOMER → CustomerResponse |
+| GET /api/customers, /api/customers/{id} | EMPLOYEE → список/профиль |
+| PATCH /api/customers/{id}/verify | EMPLOYEE, без тела → профиль VERIFIED |
+| PATCH /api/customers/{id}/financial | EMPLOYEE, {monthlyIncome,employmentStatus} → профиль |
+| POST /api/accounts | CUSTOMER, {currency} → 201 AccountResponse |
+| GET /api/accounts/{id} | CUSTOMER свой / EMPLOYEE любой клиентский → AccountResponse |
+| POST /api/accounts/{id}/deposit | EMPLOYEE, Idempotency-Key UUID, {amount} → 201 TransactionResponse / 200 повтор |
+| GET /api/audit?customerId=&action=&size= | EMPLOYEE → {content,page,size,total} |
+
+AccountResponse содержит id,customerId,accountNumber,currency,balance,type,status,createdAt.
+StatementResponse дополнительно содержит accountId/from/to, openingBalance/closingBalance и transactions.
+TransactionResponse: id,operationId,type,sourceAccountId,targetAccountId,amount,currency,
+targetAmount,targetCurrency,exchangeRate,description,createdAt.
+Для principal-сценария MDL фактический контракт подходит Document без изменения DTO B.
+Публичные Account open/transfer/exchange теперь передают actor из X-User-Id в Audit,
+как и deposit; сам Audit не изменён.
+
+Gateway сохраняет маршруты /api/auth, /api/customers, /api/accounts, /api/transfers, /api/transactions,
+/api/cards, /api/currencies, /api/credits, /api/limits, /api/documents, /api/notifications, /api/audit.
+Все сервисы сохраняют GET /ping; Validation — также /internal/validation/ping.

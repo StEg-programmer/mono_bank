@@ -1,4 +1,4 @@
-# LOCAL DEVELOPMENT ONLY: authentication and authorization are not implemented.
+# LOCAL DEVELOPMENT: Auth issues JWT; only Gateway verifies it. Keep direct service ports private.
 server:
   address: ${SERVER_ADDRESS:127.0.0.1}
   port: ${SERVER_PORT:8080}
@@ -52,3 +52,8 @@ spring:
               uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8090}
               predicates:
                 - Path=/api/notifications,/api/notifications/**
+
+app:
+  jwt:
+    # Тот же секрет, что у Auth (app.jwt.secret). Минимум 32 символа.
+    secret: ${JWT_SECRET:dev-only-secret-change-me-minibank-2026-very-long}

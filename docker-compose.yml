@@ -1,13 +1,45 @@
-# Local infrastructure only; the Java applications run on the host.
+# Full local stack. Only Gateway and Mailpit UI are published on the host.
+x-java-environment: &java-environment
+  SERVER_ADDRESS: 0.0.0.0
+  JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Xms32m -Xmx128m -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=48m -Xss512k}
+  AUTH_SERVICE_URL: http://auth-service:8081
+  CUSTOMER_SERVICE_URL: http://customer-service:8082
+  ACCOUNT_SERVICE_URL: http://account-service:8083
+  CARD_SERVICE_URL: http://card-service:8084
+  CURRENCY_SERVICE_URL: http://currency-service:8085
+  CREDIT_SERVICE_URL: http://credit-service:8086
+  LIMIT_SERVICE_URL: http://limit-service:8087
+  VALIDATION_SERVICE_URL: http://validation-service:8088
+  DOCUMENT_SERVICE_URL: http://document-service:8089
+  NOTIFICATION_SERVICE_URL: http://notification-service:8090
+  AUDIT_SERVICE_URL: http://audit-service:8091
+
+x-postgres-environment: &postgres-environment
+  POSTGRES_JDBC_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-minibank}
+  POSTGRES_USER: ${POSTGRES_USER:-minibank}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-minibank}
+  SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "4"
+  SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "1"
+  SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: "5000"
+
+x-java: &java
+  restart: unless-stopped
+  mem_limit: 384m
+  healthcheck:
+    test: ["CMD-SHELL", "curl --fail --silent --max-time 3 http://127.0.0.1:$${SERVER_PORT}/ping >/dev/null"]
+    interval: 10s
+    timeout: 4s
+    retries: 6
+    start_period: 40s
+
 services:
   postgres:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-minibank}
       POSTGRES_USER: ${POSTGRES_USER:-minibank}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-minibank}
-    ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./infrastructure/init.sql:/docker-entrypoint-initdb.d/01-schemas.sql:ro
@@ -20,8 +52,7 @@ services:
 
   mongodb:
     image: mongo:7
-    ports:
-      - "127.0.0.1:${MONGODB_PORT:-27017}:27017"
+    restart: unless-stopped
     volumes:
       - mongo_data:/data/db
     healthcheck:
@@ -33,8 +64,12 @@ services:
 
   mailpit:
     image: axllent/mailpit:v1.27.10
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    volumes:
+      - mailpit_data:/data
+    restart: unless-stopped
     ports:
-      - "127.0.0.1:${MAIL_PORT:-1025}:1025"
       - "127.0.0.1:${MAIL_UI_PORT:-8025}:8025"
     healthcheck:
       test: ["CMD", "/mailpit", "readyz"]
@@ -43,6 +78,242 @@ services:
       retries: 12
       start_period: 5s
 
+  api-gateway:
+    <<: *java
+    build:
+      context: .
+      dockerfile: api-gateway/Dockerfile
+    environment:
+      <<: *java-environment
+      SERVER_PORT: "8080"
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the ignored .env file}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      customer-service:
+        condition: service_healthy
+      account-service:
+        condition: service_healthy
+      card-service:
+        condition: service_healthy
+      currency-service:
+        condition: service_healthy
+      credit-service:
+        condition: service_healthy
+      limit-service:
+        condition: service_healthy
+      validation-service:
+        condition: service_healthy
+      document-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+      audit-service:
+        condition: service_healthy
+
+  auth-service:
+    <<: *java
+    build:
+      context: .
+      dockerfile: auth-service/Dockerfile
+    environment:
+      <<: [*java-environment, *postgres-environment]
+      SERVER_PORT: "8081"
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the ignored .env file}
+      EMPLOYEE_EMAIL: ${EMPLOYEE_EMAIL:-employee@minibank.md}
+      EMPLOYEE_PASSWORD: ${EMPLOYEE_PASSWORD:?Set EMPLOYEE_PASSWORD in the ignored .env file}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      customer-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+      audit-service:
+        condition: service_healthy
+
+  customer-service:
+    <<: *java
+    build:
+      context: .
+      dockerfile: customer-service/Dockerfile
+    environment:
+      <<: [*java-environment, *postgres-environment]
+      SERVER_PORT: "8082"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      audit-service:
+        condition: service_healthy
+
+  account-service:
+    <<: *java
+    build:
+      context: .
+      dockerfile: account-service/Dockerfile
+    environment:
+      <<: [*java-environment, *postgres-environment]
+      SERVER_PORT: "8083"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      validation-service:
+        condition: service_healthy
+      limit-service:
+        condition: service_healthy
+      currency-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+      audit-service:
+        condition: service_healthy
+
+  card-service:
+    <<: *java
+    build:
+      context: .
+      dockerfile: card-service/Dockerfile
+    environment:
+      <<: [*java-environment, *postgres-environment]
+      SERVER_PORT: "8084"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      account-service:
+        condition: service_healthy
+      customer-service:
+        condition: service_healthy
+      validation-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+      audit-service:
+        condition: service_healthy
+
+  currency-service:
+    <<: *java
+    build:
+      context: .
+      dockerfile: currency-service/Dockerfile
+    environment:
+      <<: [*java-environment, *postgres-environment]
+      SERVER_PORT: "8085"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      audit-service:
+        condition: service_healthy
+
+  credit-service:
+    <<: *java
+    build:
+      context: .
+      dockerfile: credit-service/Dockerfile
+    environment:
+      <<: [*java-environment, *postgres-environment]
+      SERVER_PORT: "8086"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      account-service:
+        condition: service_healthy
+      limit-service:
+        condition: service_healthy
+      validation-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+      audit-service:
+        condition: service_healthy
+
+  limit-service:
+    <<: *java
+    build:
+      context: .
+      dockerfile: limit-service/Dockerfile
+    environment:
+      <<: [*java-environment, *postgres-environment]
+      SERVER_PORT: "8087"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      customer-service:
+        condition: service_healthy
+      audit-service:
+        condition: service_healthy
+
+  validation-service:
+    <<: *java
+    build:
+      context: .
+      dockerfile: validation-service/Dockerfile
+    environment:
+      <<: *java-environment
+      SERVER_PORT: "8088"
+    depends_on:
+      customer-service:
+        condition: service_healthy
+
+  document-service:
+    <<: *java
+    build:
+      context: .
+      dockerfile: document-service/Dockerfile
+    environment:
+      <<: *java-environment
+      SERVER_PORT: "8089"
+      MONGODB_URI: mongodb://mongodb:27017/minibank
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      customer-service:
+        condition: service_healthy
+      account-service:
+        condition: service_healthy
+      credit-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+      audit-service:
+        condition: service_healthy
+
+  notification-service:
+    <<: *java
+    build:
+      context: .
+      dockerfile: notification-service/Dockerfile
+    environment:
+      <<: *java-environment
+      SERVER_PORT: "8090"
+      MONGODB_URI: mongodb://mongodb:27017/minibank
+      MAIL_HOST: mailpit
+      MAIL_PORT: "1025"
+      MAIL_FROM: ${MAIL_FROM:-noreply@minibank.local}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+      customer-service:
+        condition: service_healthy
+
+  audit-service:
+    <<: *java
+    build:
+      context: .
+      dockerfile: audit-service/Dockerfile
+    environment:
+      <<: *java-environment
+      SERVER_PORT: "8091"
+      MONGODB_URI: mongodb://mongodb:27017/minibank
+    depends_on:
+      mongodb:
+        condition: service_healthy
+
+# Keep these names/project unchanged to reuse the existing data.
 volumes:
   pg_data:
   mongo_data:
+  mailpit_data:

@@ -1,5 +1,95 @@
 # Проверка dev-b — 02.12.2026
 
+## Полный Docker-стек: сохранённый прогресс — 02.12.2026
+
+По последнему указанию пользователя объём проверки сокращён из-за лимита сессии.
+Работа на dev-b; чистая локальная main 81b4243 включена fast-forward merge в dev-b.
+Предыдущие 406a840, 4d8c6a1 и 86948e8 сохранены. Новых merge/push после сокращения задачи нет.
+
+### Сделано и проверено
+
+- Заполнены шесть A Dockerfile; B Dockerfile получили общий locked Maven cache,
+  ограниченный build JVM и runtime JAVA_TOOL_OPTIONS; UID/GID 10001, JAR включает PDF-ресурсы.
+- Compose содержит 12 Java + PostgreSQL/MongoDB/Mailpit, контейнерные DNS, 0.0.0.0,
+  ацикличные healthy-зависимости, HTTP /ping probes, heap 128 MiB и JVM SerialGC/C1.
+- Только Gateway 127.0.0.1:8080 и Mailpit UI 127.0.0.1:8025 опубликованы.
+  Backend/БД/SMTP не имеют host bindings. Текущий статус: все 15 healthy.
+- Реальный docker compose up -d --build --wait успешно собрал все образы и поднял стек.
+- PostgreSQL/MongoDB используют прежние mono_bank_pg_data/mono_bank_mongo_data.
+  Volumes, таблицы и применённые миграции не удалялись/не переписывались.
+- Все 19 старых писем Mailpit перенесены согласованной SQLite/WAL-копией
+  в mono_bank_mailpit_data и подтверждены по прежним ID после пересоздания.
+  Глобальная очистка Mailpit не выполнялась.
+- Отсутствовавший .env создан локально и игнорируется Git/build context; существующие
+  PostgreSQL credentials сохранены, Auth/Gateway используют один JWT_SECRET.
+  Demo credentials находятся только в .env, не в этом отчёте.
+- Единственный финальный Maven verify: BUILD SUCCESS, 142 прошли,
+  0 failures/errors, 3 opt-in DB-теста пропущены. PDF unit-тесты также прошли.
+- Реальная Docker-регистрация на новом адресе вернула 201; затем login сотрудника/клиента,
+  верификация, income=12000, два MDL-счёта и пополнение 5000 выполнены через Gateway.
+- Перевод 1000: 201, повтор с тем же ключом — 200 и тот же transaction ID;
+  другая сумма с этим ключом — 409; балансы 4000.00/1000.00.
+- Welcome в Notification имеет SENT. Отдельный поиск именно этого нового письма
+  в Mailpit после последнего Docker-прогона не выполнялся.
+- Стек оставлен работающим для ручной проверки. Временные host Java-приложения не запускались.
+
+### Реальные сбои и ограничения
+
+На Docker VM с 3.45 GiB RAM первые холодные HTTP-вызовы превысили штатные короткие таймауты:
+регистрация дала 503 после сохранения Customer; позднее Notification/Audit выдали
+read-timeout warnings. Первый orphan-профиль сохранён, не удалялся.
+На новом адресе обычная регистрация прошла; это НЕ восстановление прежней регистрации.
+
+При одновременной нагрузке mongosh healthcheck превышал 5 с, MongoDB временно стала unhealthy
+и Compose wait завершился ошибкой зависимости. Сам mongod работал, ping вернул ok:1, OOM не было.
+После завершения нагрузки MongoDB и весь стек вернулись в healthy.
+Обнаружен swap у JVM; для Compose добавлены SerialGC/C1 без изменения HTTP-таймаутов/бизнес-повторов.
+Периодические best-effort timeout warnings ещё наблюдались; устойчивость холодного старта
+при таком лимите RAM не подтверждена. Рекомендуется Docker ≥6 GiB и анализ логов при следующем прогоне.
+Новые retries/бизнес-функции не добавлялись.
+
+Для перенесённого Mailpit volume Compose сообщает, что volume создан не Compose.
+Это metadata warning существующего локального volume; 19 писем сохранены, volume не удаляли.
+
+### Точно НЕ проверено в полном Docker-прогоне
+
+Currency exchange, карты/блокировка, кредит/погашение, конкурентный money request,
+создание/скачивание и визуальная кириллица реальных Docker PDF, ограничения владельца/ролей,
+employee read, audit attribution, missing/invalid JWT, /internal через Gateway,
+а также сохранность данных после обычного полного restart.
+Ранее эти проверки частично выполнялись на host JAR — исторические результаты ниже
+НЕ следует считать результатом текущего полного Docker-стека.
+Восстановление регистрации после сетевого сбоя не проверено и не заявляется.
+
+### Продолжить без повторной сборки неизменённых образов
+
+1. docker compose ps; docker compose logs --tail=100 auth-service customer-service notification-service audit-service mongodb
+2. Войти через POST /api/auth/login с EMPLOYEE_EMAIL/PASSWORD либо DEMO_CUSTOMER_EMAIL/PASSWORD из .env.
+   Текущий customerId: d0b502e0-8579-4479-9f61-e40190339504.
+   GET /api/accounts клиента должен показать два MDL-счёта с 4000 и 1000.
+3. GET Mailpit /api/v1/search?query=to:<DEMO_CUSTOMER_EMAIL> и проверить welcome.
+4. Создать EUR-счёт (POST /api/accounts), прочитать /api/currencies/rates?base=MDL&quote=EUR;
+   POST /api/transfers/exchange: sourceAccountId счёта 4000, targetAccountId EUR, amount=1000,
+   новый Idempotency-Key. Проверить суммы, повтор того же ключа и конфликт изменённой суммы.
+5. POST /api/cards {accountId}; POST /api/cards/{id}/payments {amount:200,merchant:"Docker demo"};
+   повторить ключ, PATCH /block, новый ключ с оплатой должен отказать; старый успешный повтор неизменен.
+6. POST /api/credits/applications {productId,accountId,amount:10000,termMonths:6};
+   EMPLOYEE POST /applications/{id}/approve; повтор approve; получить /loans/{id}/schedule,
+   POST /loans/{id}/repayments {sourceAccountId} с новым ключом и повтором.
+7. Два одновременных POST /api/transfers с одним ключом: из второго MDL-счёта в первый, amount=1000.
+   Ожидать один transaction ID и одно списание.
+8. Создать STATEMENT и CREDIT_AGREEMENT через /api/documents и скачать /{id}/pdf;
+   открыть оба и проверить кириллицу. Проверить чужого клиента (404), EMPLOYEE reads,
+   запрет customer-only writes, /api/audit actor/customer, JWT 401 и /internal 404.
+9. docker compose restart; docker compose up -d --wait.
+   Повторный login, GET /api/accounts, /api/notifications и /api/documents:
+   проверить прежние IDs/балансы/записи и письма Mailpit. Не использовать down -v.
+
+Подробные тела и роли — docs/api.md; команды эксплуатации и входа — README.
+Ниже сохранены исторические результаты до полного Docker-развёртывания.
+
+
+
 ## Интеграция A/B — 02.12.2026
 
 Источник: origin/feature/developer-a, 56418b7 (имя подтверждено пользователем после fetch).

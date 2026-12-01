@@ -1,7 +1,7 @@
 # API MiniBank v2.1
 
 Реализована сторона B: Notification, Limit, Validation, Card, Credit, Document.
-Сторона A в локальной базе этой ветки содержит каркас; её бизнес-API не реализованы здесь.
+Объединена реализация A из origin/feature/developer-a (56418b7). Основные сценарии проверены на реальных A/B.
 Swagger: `http://localhost:<port>/swagger-ui/index.html`, JSON: `/v3/api-docs`.
 
 ## Общие соглашения
@@ -14,8 +14,9 @@ JSON camelCase, UUID, Instant UTC, LocalDate ISO, суммы — JSON numbers/Bi
 Действия сотрудника требуют `X-Role: EMPLOYEE`; неизвестная/неподходящая роль → 403.
 Отсутствующий обязательный заголовок → 400; чужой ресурс → 404.
 Публичное чтение кредитных продуктов и операционных лимитов не требует этих заголовков.
-JWT не реализован: заголовкам доверяют только в локальном контуре. Gateway/A должны проверять
-токен и заменять пользовательские identity-заголовки. Прямые порты и внутренние API не защищены аутентификацией.
+Auth выдаёт JWT; Gateway проверяет подпись/expiration/UUID sub, известную роль и customerId для CUSTOMER.
+Публичный запрос требует Authorization: Bearer <token>, кроме register/login и ping.
+Gateway заменяет X-User-Id/X-Customer-Id/X-Role значениями токена. Прямые порты и внутренние API доверяют локальной сети.
 Gateway не маршрутизирует `/internal/**`; внутренние вызовы идут напрямую.
 
 Ошибка B: `{"status":422,"code":"...","message":"...","timestamp":"..."}`.
@@ -31,7 +32,7 @@ Gateway не маршрутизирует `/internal/**`; внутренние �
 `X-User-Id: UUID`: выпуск/блокировка/разблокировка/оплата карты; создание/изменение продукта,
 подача/отклонение/одобрение заявки, погашение; создание документа; изменение лимитов/политики.
 Отсутствующий или некорректный X-User-Id → 400 до выполнения операции.
-Gateway A должен подставлять реальный userId из токена, а не customerId.
+Gateway подставляет реальный userId из sub токена; клиент не должен задавать X-* вручную.
 
 AuditEvent.userId — действующий пользователь; customerId — затронутый клиент, в том числе
 при решении сотрудника по его кредиту/карте. Для глобальных настроек/продукта customerId=null.
@@ -60,7 +61,7 @@ Query customerId игнорируется для CUSTOMER: списки филь
 ресурс по ID проверяется на владение; чужой → 404 даже с customerId владельца в query.
 Неизвестная роль → 403. Расширение чтения не даёт EMPLOYEE права выпуска карты,
 оплаты, погашения, подачи клиентской заявки или создания документа (403).
-JWT/защита прямых портов остаются задачей A.
+JWT проверяется на Gateway. Прямые порты не публикуют; аутентификации внутренних вызовов пока нет.
 
 ## Notification :8090
 
@@ -210,17 +211,17 @@ DocumentSummary: `{id,customerId,type,sourceId,periodFrom,periodTo,createdAt}`.
 Thymeleaf XML → OpenHTMLtoPDF, встроен DejaVu Sans с лицензией и кириллицей.
 Это учебные документы, юридическая значимость не заявляется.
 
-## Ожидаемые контракты A: требуется интеграционная проверка
+## Согласованные контракты A после интеграции
 
-Это требования клиентов B, не утверждение о готовности A. Дополнительные JSON-поля допускаются.
+Ниже фактические поля A, используемые B. Дополнительные JSON-поля допускаются.
 
 | Метод / путь | Обязательные поля для B |
 | --- | --- |
 | GET Customer :8082 /internal/customers/{id} | Notification: email. Card/Document: firstName,lastName. Validation: status ACTIVE/BLOCKED, verificationStatus VERIFIED/UNVERIFIED. Limit: birthDate,monthlyIncome (≥0),employmentStatus EMPLOYED/SELF_EMPLOYED/UNEMPLOYED/STUDENT/RETIRED |
 | GET Account :8083 /internal/accounts/{id} | customerId,currency MDL/EUR/USD,status ACTIVE/BLOCKED/CLOSED; Document дополнительно accountNumber |
-| GET Account /internal/accounts/{id}/statement?from=&to= | openingBalance,closingBalance,transactions: [{createdAt,type,amount,currency,description?}]. from/to включены, максимум 31 день; границы timezone согласовать с A |
-| POST Account /internal/accounts/operations | запрос ниже; ответ 201/200 с UUID id либо transactionId; если оба, должны совпадать |
-| POST Audit :8091 /internal/audit | `{serviceName,action,userId:UUID,customerId:UUID|null,resourceId:UUID|null,details:{}}`; любой 2xx, включая 204 |
+| GET Account /internal/accounts/{id}/statement?from=&to= | openingBalance,closingBalance,transactions: [{createdAt,type,amount,currency,description?}]. from/to включены, максимум 31 день; границы Europe/Chisinau |
+| POST Account /internal/accounts/operations | запрос ниже; ответ 201 новая / 200 повтор, TransactionResponse с UUID id; B также понимает transactionId из примеров ТЗ |
+| POST Audit :8091 /internal/audit | `{serviceName,action,userId:UUID|null,customerId:UUID|null,resourceId:UUID|null,details:{}}`; любой 2xx, включая 204 |
 
 Account запрос: `{operationId,type,customerId,accountId,amount}`.
 type CARD_PAYMENT / LOAN_DISBURSEMENT / LOAN_REPAYMENT. amount >0.
@@ -228,12 +229,39 @@ Account выбирает системный счёт и атомарно мен�
 (MDL для кредита), доступные средства/лимиты. B не читает чужую схему и не меняет баланс.
 Тот же ключ и параметры → та же транзакция до новых проверок статуса/баланса;
 другие параметры → 409 IDEMPOTENCY_CONFLICT; определённый отказ → деньги не двигались.
-Выбор единого имени id/transactionId требуется согласовать с A: B принимает оба варианта ТЗ,
-но не считает противоречивый ACK успехом. Требуется согласовать enum занятости/верификации и nullable-поля customerId/resourceId Audit.
+Account использует id как transactionId. B сохраняет совместимость с обоими именами из ТЗ,
+но не считает противоречивый ACK успехом. Enum занятости и VERIFIED/UNVERIFIED совпадают.
+Публичные события имеют actor; технические внутренние события Account могут иметь userId=null.
+После ожидания блокировок Account повторно ищет operationId до проверок статуса/баланса/лимитов,
+затем возвращает исходную операцию через сравнение параметров вне откатываемой попытки.
 
-Остальные контракты A из ТЗ (здесь не реализованы): Auth → POST /internal/customers
+Другие внутренние контракты A: Auth → POST /internal/customers
 (userId,firstName,lastName,birthDate,phone,email); Account → GET /internal/currencies/rates?base=&quote=.
-Полные DTO/идемпотентность регистрации/ошибки отсутствующего курса остаются за A.
+DTO реализованы в A. Полный сценарий восстановления регистрации при сбое между Customer и Auth не проверялся.
+
+## Публичный API A для сквозного запуска
+
+| Метод / путь | Доступ / вход → ответ |
+| --- | --- |
+| POST /api/auth/register | Без токена, {email,password,firstName,lastName,birthDate,phone} → 201 {token,tokenType,expiresInSeconds,userId,customerId,role} |
+| POST /api/auth/login | Без токена, {email,password} → 200 тот же AuthResponse |
+| GET /api/auth/me | JWT → {userId,email,role,customerId}; поле называется userId, не id |
+| GET /api/customers/me | CUSTOMER → CustomerResponse |
+| GET /api/customers, /api/customers/{id} | EMPLOYEE → список/профиль |
+| PATCH /api/customers/{id}/verify | EMPLOYEE, без тела → профиль VERIFIED |
+| PATCH /api/customers/{id}/financial | EMPLOYEE, {monthlyIncome,employmentStatus} → профиль |
+| POST /api/accounts | CUSTOMER, {currency} → 201 AccountResponse |
+| GET /api/accounts/{id} | CUSTOMER свой / EMPLOYEE любой клиентский → AccountResponse |
+| POST /api/accounts/{id}/deposit | EMPLOYEE, Idempotency-Key UUID, {amount} → 201 TransactionResponse / 200 повтор |
+| GET /api/audit?customerId=&action=&size= | EMPLOYEE → {content,page,size,total} |
+
+AccountResponse содержит id,customerId,accountNumber,currency,balance,type,status,createdAt.
+StatementResponse дополнительно содержит accountId/from/to, openingBalance/closingBalance и transactions.
+TransactionResponse: id,operationId,type,sourceAccountId,targetAccountId,amount,currency,
+targetAmount,targetCurrency,exchangeRate,description,createdAt.
+Для principal-сценария MDL фактический контракт подходит Document без изменения DTO B.
+Публичные Account open/transfer/exchange теперь передают actor из X-User-Id в Audit,
+как и deposit; сам Audit не изменён.
 
 Gateway сохраняет маршруты /api/auth, /api/customers, /api/accounts, /api/transfers, /api/transactions,
 /api/cards, /api/currencies, /api/credits, /api/limits, /api/documents, /api/notifications, /api/audit.

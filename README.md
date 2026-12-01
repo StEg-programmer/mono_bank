@@ -3,13 +3,14 @@
 Java 21, Spring Boot 3.5.16, Spring Cloud 2025.0.3, Maven Wrapper 3.9.12.
 Корень: `md.mono_bank:mono_bank:1.0-SNAPSHOT`, packaging pom, базовый пакет `md.mono_bank`.
 
-Реализованы шесть сервисов B: уведомления, лимиты и кредитная политика, проверки допуска,
+Объединены A (Gateway/Auth/Customer/Account/Currency/Audit) и шесть сервисов B: уведомления, лимиты и кредитная политика, проверки допуска,
 виртуальные карты, кредитные заявки/выдача/погашение, PDF-выписка и договор с кириллицей.
 Контракты и ограничения интеграции: [docs/api.md](docs/api.md).
 Результаты проверок: [docs/validation.md](docs/validation.md).
 
-**Локальная разработка. JWT пока отсутствует.** Сервисы B проверяют роль и владельца,
-но доверяют X-Customer-Id/X-Role. Проверку токена и замену этих заголовков должен обеспечить Gateway/A.
+**Локальная разработка. Auth выдаёт JWT, Gateway проверяет подпись, срок и identity claims.**
+Публичные запросы отправляйте через Gateway с Authorization: Bearer <token>.
+Gateway удаляет присланные X-User-Id/X-Customer-Id/X-Role и ставит значения из JWT; сервисы доверяют этим заголовкам.
 Внутренние API доступны напрямую, Gateway не маршрутизирует /internal/**.
 Не публикуйте локальные порты в интернет.
 
@@ -58,7 +59,7 @@ docker compose exec postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" 
 
 B вызывает Notification/Audit после основных операций; их недоступность не отменяет результат.
 Скачивание уже созданного PDF использует только сохранённый снимок MongoDB.
-На текущей локальной базе A — каркас: бизнес-интеграция требует реализации/согласования API A.
+Основные сценарии A/B проверены совместно на реальных PostgreSQL/MongoDB/Mailpit; подробности в docs/validation.md.
 Всё изменение балансов выполняет Account. Чужие схемы и коллекции сервисы не читают.
 Один PostgreSQL-пользователь владеет семью схемами по ТЗ; это соглашение кода, не изоляция прав БД.
 
@@ -91,6 +92,12 @@ common — библиотека без main. Подставьте любой м�
 После сборки, отдельный терминал на каждое приложение, Windows/Linux:
 
 ```sh
+java -Xmx256m -jar audit-service/target/audit-service-1.0-SNAPSHOT.jar
+java -Xmx256m -jar customer-service/target/customer-service-1.0-SNAPSHOT.jar
+java -Xmx256m -jar auth-service/target/auth-service-1.0-SNAPSHOT.jar
+java -Xmx256m -jar currency-service/target/currency-service-1.0-SNAPSHOT.jar
+java -Xmx256m -jar account-service/target/account-service-1.0-SNAPSHOT.jar
+java -Xmx256m -jar api-gateway/target/api-gateway-1.0-SNAPSHOT.jar
 java -Xmx256m -jar notification-service/target/notification-service-1.0-SNAPSHOT.jar
 java -Xmx256m -jar limit-service/target/limit-service-1.0-SNAPSHOT.jar
 java -Xmx256m -jar validation-service/target/validation-service-1.0-SNAPSHOT.jar
@@ -133,6 +140,38 @@ export CUSTOMER_SERVICE_URL='http://127.0.0.1:8082'
 NOTIFICATION_SERVICE_URL, AUDIT_SERVICE_URL. SERVER_PORT задаётся для одного процесса,
 SERVER_ADDRESS по умолчанию 127.0.0.1. Notification также поддерживает
 CUSTOMER_CONNECT_TIMEOUT_MS/CUSTOMER_READ_TIMEOUT_MS.
+
+## Вход и совместная ручная проверка A/B
+
+Auth и Gateway должны получать одинаковый JWT_SECRET (не меньше 32 байт).
+Локальный default задан в application.yml; для другого окружения задайте собственный секрет.
+Auth при старте создаёт сотрудника из EMPLOYEE_EMAIL/EMPLOYEE_PASSWORD, только если такого email ещё нет.
+Defaults: employee@minibank.md / employee12345, исключительно локальные тестовые данные.
+Изменение env не меняет пароль существующего пользователя.
+
+Пример входа, PowerShell:
+
+```powershell
+$body = @{ email='employee@minibank.md'; password='employee12345' } | ConvertTo-Json
+$auth = Invoke-RestMethod http://127.0.0.1:8080/api/auth/login -Method Post -ContentType application/json -Body $body
+$headers = @{ Authorization="Bearer $($auth.token)" }
+Invoke-RestMethod http://127.0.0.1:8080/api/customers -Headers $headers
+```
+
+Linux:
+
+```sh
+curl -H 'Content-Type: application/json' -d '{"email":"employee@minibank.md","password":"employee12345"}' http://127.0.0.1:8080/api/auth/login
+# В последующих запросах: -H 'Authorization: Bearer <token>'
+```
+
+Регистрация: POST /api/auth/register с email,password,firstName,lastName,birthDate,phone.
+Далее: сотрудник PATCH /api/customers/{id}/verify и /financial (monthlyIncome,employmentStatus);
+клиент POST /api/accounts {currency:"MDL"}; сотрудник POST /api/accounts/{id}/deposit {amount}
+с Idempotency-Key. Карта/кредит/документы — по docs/api.md.
+Клиенту не нужно передавать X-* identity-заголовки вручную.
+EMPLOYEE читает списки B с явным ?customerId=UUID; его JWT не содержит customerId.
+Неизвестный результат денег повторяют с исходным ключом; повторять с новым ключом нельзя.
 
 ## Структура и Docker
 

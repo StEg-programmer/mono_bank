@@ -59,7 +59,7 @@ public class CreditController {
     @PostMapping("/api/credits/applications")
     @ResponseStatus(HttpStatus.CREATED)
     public ApplicationResponse apply(@RequestHeader("X-User-Id") UUID userId,
-            @RequestHeader("X-Customer-Id") UUID customerId,
+            @RequestHeader(value = "X-Customer-Id", required = false) UUID customerId,
             @RequestHeader("X-Role") String role, @Valid @RequestBody ApplyRequest request) {
         return service.apply(Caller.customer(customerId, role), request, userId);
     }
@@ -107,7 +107,7 @@ public class CreditController {
 
     @PostMapping("/api/credits/loans/{id}/repayments")
     public RepaymentResponse repay(@RequestHeader("X-User-Id") UUID userId,
-            @PathVariable UUID id, @RequestHeader("X-Customer-Id") UUID customerId,
+            @PathVariable UUID id, @RequestHeader(value = "X-Customer-Id", required = false) UUID customerId,
             @RequestHeader("X-Role") String role, @RequestHeader("Idempotency-Key") UUID operationId,
             @Valid @RequestBody RepaymentRequest request) {
         return service.repay(Caller.customer(customerId, role), id, operationId, request.sourceAccountId(), userId);

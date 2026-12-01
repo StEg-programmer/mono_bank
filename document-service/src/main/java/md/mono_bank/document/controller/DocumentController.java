@@ -35,7 +35,7 @@ public class DocumentController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public DocumentSummary create(@RequestHeader("X-User-Id") UUID userId,
-            @RequestHeader("X-Customer-Id") UUID customerId,
+            @RequestHeader(value = "X-Customer-Id", required = false) UUID customerId,
             @RequestHeader("X-Role") String role, @Valid @RequestBody CreateDocumentRequest request) {
         return service.create(Caller.customer(customerId, role), request, userId);
     }

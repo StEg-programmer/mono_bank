@@ -33,7 +33,7 @@ public class CardController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public CardResponse issue(@RequestHeader("X-User-Id") UUID userId,
-            @RequestHeader("X-Customer-Id") UUID customerId,
+            @RequestHeader(value = "X-Customer-Id", required = false) UUID customerId,
             @RequestHeader("X-Role") String role, @Valid @RequestBody IssueCardRequest request) {
         return service.issue(Caller.customer(customerId, role), request.accountId(), userId);
     }
@@ -47,7 +47,7 @@ public class CardController {
 
     @PatchMapping("/{id}/block")
     public CardResponse block(@RequestHeader("X-User-Id") UUID userId,
-            @PathVariable UUID id, @RequestHeader("X-Customer-Id") UUID customerId,
+            @PathVariable UUID id, @RequestHeader(value = "X-Customer-Id", required = false) UUID customerId,
             @RequestHeader("X-Role") String role) {
         return service.block(id, Caller.customer(customerId, role), userId);
     }
@@ -61,7 +61,7 @@ public class CardController {
 
     @PostMapping("/{id}/payments")
     public PaymentResponse pay(@RequestHeader("X-User-Id") UUID userId,
-            @PathVariable UUID id, @RequestHeader("X-Customer-Id") UUID customerId,
+            @PathVariable UUID id, @RequestHeader(value = "X-Customer-Id", required = false) UUID customerId,
             @RequestHeader("X-Role") String role, @RequestHeader("Idempotency-Key") UUID operationId,
             @Valid @RequestBody PaymentRequest request) {
         return service.pay(Caller.customer(customerId, role), id, operationId, request, userId);

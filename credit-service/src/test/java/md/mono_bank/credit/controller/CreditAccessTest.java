@@ -75,7 +75,7 @@ class CreditAccessTest {
                 .header("X-Customer-Id", employeeCustomer)).andExpect(status().isNotFound());
         mvc.perform(post("/api/credits/loans/{id}/repayments", loanId)
                 .header("X-Role", "EMPLOYEE").header("X-User-Id", UUID.randomUUID())
-                .header("X-Customer-Id", owner).header("Idempotency-Key", UUID.randomUUID())
+                .header("Idempotency-Key", UUID.randomUUID())
                 .contentType("application/json").content("{\"sourceAccountId\":\"" + UUID.randomUUID() + "\"}"))
                 .andExpect(status().isForbidden());
     }

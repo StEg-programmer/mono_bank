@@ -1,14 +1,19 @@
 package md.mono_bank.gateway;
 
 import com.sun.net.httpserver.HttpServer;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.Date;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.autoconfigure.web.reactive.AutoConfigureWebTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -26,6 +31,20 @@ class GatewayRoutingTest {
 
     @Autowired
     private WebTestClient client;
+
+    @Value("${app.jwt.secret}")
+    private String jwtSecret;
+
+    /** Токен, подписанный тем же секретом, что использует Auth. */
+    private String token() {
+        return Jwts.builder()
+                .subject(UUID.randomUUID().toString())
+                .claim("customerId", UUID.randomUUID().toString())
+                .claim("role", "CUSTOMER")
+                .expiration(new Date(System.currentTimeMillis() + 60_000))
+                .signWith(Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8)))
+                .compact();
+    }
 
     private static HttpServer startUpstream() {
         try {
@@ -71,8 +90,27 @@ class GatewayRoutingTest {
         "/api/notifications/ping", "/api/audit/ping"
     })
     void forwardsOnlyAllowedPublicPathsWithoutRewriting(String path) {
-        client.get().uri(path).exchange().expectStatus().isOk()
+        client.get().uri(path).header("Authorization", "Bearer " + token())
+                .exchange().expectStatus().isOk()
                 .expectBody(String.class).isEqualTo(path);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/accounts", "/api/transfers", "/api/customers/me"})
+    void protectedPathsWithoutTokenGetJson401AndNeverReachUpstream(String path) {
+        int before = HITS.get();
+        client.get().uri(path).exchange()
+                .expectStatus().isUnauthorized()
+                .expectBody().jsonPath("$.code").isEqualTo("UNAUTHORIZED");
+        client.get().uri(path).header("Authorization", "Bearer not-a-real-token").exchange()
+                .expectStatus().isUnauthorized();
+        assertThat(HITS.get()).isEqualTo(before);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/auth/register", "/api/auth/login", "/api/accounts/ping"})
+    void openPathsWorkWithoutToken(String path) {
+        client.get().uri(path).exchange().expectStatus().isOk();
     }
 
     @ParameterizedTest

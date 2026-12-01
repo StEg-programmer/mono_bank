@@ -99,7 +99,7 @@ class DocumentAccessTest {
         verify(events).emit(eq(actor), eq(owner), eq("DOCUMENT_READY"), any(), any(),
                 eq("DOCUMENT_CREATED"), any(), eq(Map.of("type", "STATEMENT", "status", "SAVED")));
         mvc.perform(post("/api/documents").header("X-Role", "EMPLOYEE").header("X-User-Id", actor)
-                .header("X-Customer-Id", owner).contentType("application/json").content(body))
+                .contentType("application/json").content(body))
                 .andExpect(status().isForbidden());
     }
 }

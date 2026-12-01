@@ -76,11 +76,11 @@ class CardAccessTest {
                 .andExpect(status().isOk());
         verify(events).audit(actor, owner, "CARD_UNBLOCKED", cardId, Map.of("status", "ACTIVE"));
         mvc.perform(post("/api/cards").header("X-Role", "EMPLOYEE").header("X-User-Id", actor)
-                .header("X-Customer-Id", owner).contentType("application/json")
+                .contentType("application/json")
                 .content("{\"accountId\":\"" + UUID.randomUUID() + "\"}"))
                 .andExpect(status().isForbidden());
         mvc.perform(post("/api/cards/{id}/payments", cardId).header("X-Role", "EMPLOYEE")
-                .header("X-User-Id", actor).header("X-Customer-Id", owner)
+                .header("X-User-Id", actor)
                 .header("Idempotency-Key", UUID.randomUUID()).contentType("application/json")
                 .content("{\"amount\":10,\"merchant\":\"Shop\"}"))
                 .andExpect(status().isForbidden());

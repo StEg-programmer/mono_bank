@@ -1,0 +1,27 @@
+# LOCAL DEVELOPMENT ONLY: authentication and authorization are not implemented.
+server:
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${SERVER_PORT:8090}
+
+spring:
+  application:
+    name: notification-service
+  data:
+    mongodb:
+      uri: ${MONGODB_URI:mongodb://localhost:27017/minibank}
+      auto-index-creation: false
+  mail:
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail.smtp:
+        auth: false
+        starttls.enable: false
+        connectiontimeout: 1000
+        timeout: 3000
+        writetimeout: 3000
+
+services:
+  customer-url: ${CUSTOMER_SERVICE_URL:http://localhost:8082}

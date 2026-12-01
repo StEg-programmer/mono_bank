@@ -1,0 +1,28 @@
+# LOCAL DEVELOPMENT ONLY: authentication and authorization are not implemented.
+server:
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${SERVER_PORT:8085}
+
+spring:
+  application:
+    name: currency-service
+  datasource:
+    url: ${POSTGRES_JDBC_URL:jdbc:postgresql://localhost:5432/minibank}?currentSchema=currency
+    username: ${POSTGRES_USER:minibank}
+    password: ${POSTGRES_PASSWORD:minibank}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: currency
+  flyway:
+    enabled: true
+    schemas: currency
+    default-schema: currency
+    create-schemas: false
+    locations: classpath:db/migration
+
+services:
+  audit-url: ${AUDIT_SERVICE_URL:http://localhost:8091}

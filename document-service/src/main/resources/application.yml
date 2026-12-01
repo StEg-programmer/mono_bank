@@ -1,0 +1,19 @@
+# LOCAL DEVELOPMENT ONLY: authentication and authorization are not implemented.
+server:
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${SERVER_PORT:8089}
+
+spring:
+  application:
+    name: document-service
+  data:
+    mongodb:
+      uri: ${MONGODB_URI:mongodb://localhost:27017/minibank}
+      auto-index-creation: false
+
+services:
+  customer-url: ${CUSTOMER_SERVICE_URL:http://localhost:8082}
+  account-url: ${ACCOUNT_SERVICE_URL:http://localhost:8083}
+  credit-url: ${CREDIT_SERVICE_URL:http://localhost:8086}
+  notification-url: ${NOTIFICATION_SERVICE_URL:http://localhost:8090}
+  audit-url: ${AUDIT_SERVICE_URL:http://localhost:8091}

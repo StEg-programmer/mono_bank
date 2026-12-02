@@ -80,6 +80,9 @@ Defaults JVM: heap 32..128 MiB, два доступных CPU для JVM, Serial
 при необходимости задайте JAVA_TOOL_OPTIONS в .env. JDBC pools: максимум 4, минимум 1.
 HTTP-клиенты сохраняют конечные connect/read timeouts 1/3 с (Audit/Notification 1/2 с).
 Healthcheck Java проверяет HTTP /ping после завершения Spring startup; это не проверка всех бизнес-зависимостей.
+MongoDB проверяется настоящим ping через mongosh --norc каждые 20 с: timeout 5 с, 6 неудач до unhealthy.
+Запуск mongosh конкурирует с 12 JVM при рестарте; уменьшена частота запусков и оставлено около двух минут
+на восстановление. Это не устраняет холодные HTTP-таймауты; результаты и ограничения — docs/validation.md.
 JPA при старте проверяет БД и Flyway. depends_on ожидает healthy зависимостей, циклов нет.
 При ошибке смотрите `docker compose logs --tail=150 <service>`, не очищайте volumes.
 

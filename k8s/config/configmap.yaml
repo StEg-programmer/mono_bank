@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: minibank-config
+  namespace: minibank
+  labels: {part-of: minibank}
+data:
+  # Несекретная конфигурация, общая для всех Java-сервисов. Секреты — в Secret minibank-secrets.
+  SERVER_ADDRESS: 0.0.0.0
+  JAVA_TOOL_OPTIONS: -Xms32m -Xmx128m -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=48m -Xss512k
+  # Адреса соседей — DNS-имена Kubernetes Service, не localhost.
+  AUTH_SERVICE_URL: http://auth-service:8081
+  CUSTOMER_SERVICE_URL: http://customer-service:8082
+  ACCOUNT_SERVICE_URL: http://account-service:8083
+  CARD_SERVICE_URL: http://card-service:8084
+  CURRENCY_SERVICE_URL: http://currency-service:8085
+  CREDIT_SERVICE_URL: http://credit-service:8086
+  LIMIT_SERVICE_URL: http://limit-service:8087
+  VALIDATION_SERVICE_URL: http://validation-service:8088
+  DOCUMENT_SERVICE_URL: http://document-service:8089
+  NOTIFICATION_SERVICE_URL: http://notification-service:8090
+  AUDIT_SERVICE_URL: http://audit-service:8091
+  POSTGRES_DB: minibank
+  POSTGRES_JDBC_URL: jdbc:postgresql://postgres:5432/minibank
+  SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "4"
+  SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "1"
+  SPRING_DATASOURCE_HIKARI_CONNECTION_TIMEOUT: "5000"
+  MONGODB_URI: mongodb://mongodb:27017/minibank
+  MAIL_HOST: mailpit
+  MAIL_PORT: "1025"
+  MAIL_FROM: noreply@minibank.local
+  EMPLOYEE_EMAIL: employee@minibank.md

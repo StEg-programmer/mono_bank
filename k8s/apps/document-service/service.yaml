@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: document-service
+  namespace: minibank
+  labels: {app: document-service, part-of: minibank}
+spec:
+  type: ClusterIP
+  selector: {app: document-service}
+  ports:
+    - name: http
+      port: 8089
+      targetPort: http

@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: minibank
+  labels: {app: postgres, part-of: minibank}
+spec:
+  type: ClusterIP
+  selector: {app: postgres}
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

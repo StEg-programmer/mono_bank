@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: account-service
+  namespace: minibank
+  labels: {app: account-service, part-of: minibank}
+spec:
+  type: ClusterIP
+  selector: {app: account-service}
+  ports:
+    - name: http
+      port: 8083
+      targetPort: http

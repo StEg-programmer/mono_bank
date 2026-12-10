@@ -264,6 +264,13 @@ localhost внутри контейнера означает его самого
 Swagger отдельного backend наружу не опубликован. Контракты смотрите в docs/api.md
 или через `docker compose exec <service> curl -fsS http://127.0.0.1:<port>/v3/api-docs`.
 
+## Kubernetes
+
+Тот же стек разворачивается в Kubernetes из Docker Desktop: манифесты в [k8s/](k8s/README.md),
+одна команда `kubectl apply -k k8s`. Secret создаётся из `.env` скриптом
+`k8s/create-secret.ps1`, Gateway доступен на http://localhost:30080.
+Подготовка, запуск и команды демонстрации — в [k8s/README.md](k8s/README.md).
+
 ## Maven и CI
 
 Windows:

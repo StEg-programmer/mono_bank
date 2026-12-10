@@ -1,0 +1,39 @@
+# Запуск всего приложения: kubectl apply -k k8s
+# Secret minibank-secrets создаётся отдельно (k8s/create-secret.ps1), в Git его нет.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: minibank
+resources:
+  - namespace.yaml
+  - config/configmap.yaml
+  - config/postgres-init.yaml
+  - infra/postgres/statefulset.yaml
+  - infra/postgres/service.yaml
+  - infra/mongodb/statefulset.yaml
+  - infra/mongodb/service.yaml
+  - infra/mailpit/deployment.yaml
+  - infra/mailpit/service.yaml
+  - apps/api-gateway/deployment.yaml
+  - apps/api-gateway/service.yaml
+  - apps/auth-service/deployment.yaml
+  - apps/auth-service/service.yaml
+  - apps/customer-service/deployment.yaml
+  - apps/customer-service/service.yaml
+  - apps/account-service/deployment.yaml
+  - apps/account-service/service.yaml
+  - apps/card-service/deployment.yaml
+  - apps/card-service/service.yaml
+  - apps/currency-service/deployment.yaml
+  - apps/currency-service/service.yaml
+  - apps/credit-service/deployment.yaml
+  - apps/credit-service/service.yaml
+  - apps/limit-service/deployment.yaml
+  - apps/limit-service/service.yaml
+  - apps/validation-service/deployment.yaml
+  - apps/validation-service/service.yaml
+  - apps/document-service/deployment.yaml
+  - apps/document-service/service.yaml
+  - apps/notification-service/deployment.yaml
+  - apps/notification-service/service.yaml
+  - apps/audit-service/deployment.yaml
+  - apps/audit-service/service.yaml

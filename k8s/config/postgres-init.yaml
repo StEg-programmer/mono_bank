@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: minibank
+  labels: {part-of: minibank}
+data:
+  # Копия infrastructure/init.sql: семь схем. Выполняется только на пустом томе PostgreSQL.
+  01-schemas.sql: |
+    -- v2.1: one database user, seven schemas. Run by the image as POSTGRES_USER.
+    -- Ownership is a code convention, not database role isolation.
+    -- No business tables or seed data at the scaffold stage.
+    CREATE SCHEMA IF NOT EXISTS auth AUTHORIZATION CURRENT_USER;
+    CREATE SCHEMA IF NOT EXISTS customer AUTHORIZATION CURRENT_USER;
+    CREATE SCHEMA IF NOT EXISTS account AUTHORIZATION CURRENT_USER;
+    CREATE SCHEMA IF NOT EXISTS card AUTHORIZATION CURRENT_USER;
+    CREATE SCHEMA IF NOT EXISTS currency AUTHORIZATION CURRENT_USER;
+    CREATE SCHEMA IF NOT EXISTS credit AUTHORIZATION CURRENT_USER;
+    CREATE SCHEMA IF NOT EXISTS limits AUTHORIZATION CURRENT_USER;

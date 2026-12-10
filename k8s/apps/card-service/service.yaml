@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: card-service
+  namespace: minibank
+  labels: {app: card-service, part-of: minibank}
+spec:
+  type: ClusterIP
+  selector: {app: card-service}
+  ports:
+    - name: http
+      port: 8084
+      targetPort: http

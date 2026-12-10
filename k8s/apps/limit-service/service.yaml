@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: limit-service
+  namespace: minibank
+  labels: {app: limit-service, part-of: minibank}
+spec:
+  type: ClusterIP
+  selector: {app: limit-service}
+  ports:
+    - name: http
+      port: 8087
+      targetPort: http

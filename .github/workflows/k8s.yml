@@ -1,0 +1,90 @@
+name: Kubernetes and Docker images
+
+on:
+  push:
+    paths:
+      - 'k8s/**'
+      - '**/Dockerfile'
+      - '**/src/main/**'
+      - '**/pom.xml'
+      - '.dockerignore'
+      - '.github/workflows/k8s.yml'
+  pull_request:
+    paths:
+      - 'k8s/**'
+      - '**/Dockerfile'
+      - '**/src/main/**'
+      - '**/pom.xml'
+      - '.dockerignore'
+      - '.github/workflows/k8s.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: k8s-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  manifests:
+    name: Validate Kubernetes manifests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KUBECONFORM_VERSION: v0.6.7
+      KUBERNETES_VERSION: 1.32.2
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Render Kustomize
+        run: kubectl kustomize k8s > rendered.yaml
+
+      - name: Secrets must not be committed
+        run: |
+          if grep -qE '^kind: Secret' rendered.yaml; then
+            echo "::error::k8s/ contains a Secret manifest; secrets are created from .env by k8s/create-secret.ps1"
+            exit 1
+          fi
+
+      - name: Install kubeconform
+        run: |
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin kubeconform
+
+      - name: Validate against Kubernetes schema
+        run: kubeconform -strict -summary -kubernetes-version "${KUBERNETES_VERSION}" rendered.yaml
+
+  images:
+    name: Build image ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - api-gateway
+          - auth-service
+          - customer-service
+          - account-service
+          - card-service
+          - currency-service
+          - credit-service
+          - limit-service
+          - validation-service
+          - document-service
+          - notification-service
+          - audit-service
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.service }}/Dockerfile
+          push: false
+          tags: mono_bank-${{ matrix.service }}:ci
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,scope=${{ matrix.service }},mode=max
